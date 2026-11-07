@@ -139,10 +139,19 @@ void test_probe(void)
 		CHECK(C.mo.pos[AX_Z] > -53 && C.mo.pos[AX_Z] < -49.9);
 		CHECK(C.probe_block.axis == AX_Z && C.probe_block.dir == -1);
 		{ arg_t j = { .axis = AX_Z, .dir = -1, .kind = 1, .dist = 0.1 }; CHECK(!act(C_JOG, &j, SRC_PANEL)); }
-		{ arg_t j = { .axis = AX_Z, .dir = 1, .kind = 1, .dist = 1 }; CHECK(act(C_JOG, &j, SRC_PANEL)); }
+		{ arg_t j = { .axis = AX_Z, .dir = 1, .kind = 1, .dist = 0.01 }; CHECK(act(C_JOG, &j, SRC_PANEL)); }
+		fx_until_idle(5000);
+		CHECK(ctl_probe_active() && C.probe_block.axis == AX_Z);   /* still touching: still blocked */
+		/* R1b (owner, local-86): the probe free again (30 ms) frees the direction, dead-man still held */
+		{ arg_t j = { .axis = AX_Z, .dir = 1, .kind = 1, .dist = 4 }; CHECK(act(C_JOG, &j, SRC_PANEL)); }
+		fx_until_idle(5000);
+		CHECK(!ctl_probe_active() && SIM.pendant_held);
+		fx_run(40);
+		CHECK(C.probe_block.axis == -1);
+		{ arg_t j = { .axis = AX_Z, .dir = -1, .kind = 1, .dist = 0.1 }; CHECK(act(C_JOG, &j, SRC_PANEL)); }
 		fx_until_idle(5000);
 		SIM.pendant_held = false; fx_run(30);
-		CHECK(C.probe_block.axis == -1);                     /* dead-man released: free again */
+		CHECK(C.probe_block.axis == -1);                     /* dead-man released: free (also clears a block) */
 		SIM.pendant_axis = -1;
 	}
 	/* local-78 B2: a step jog in X running into the probe stops too */

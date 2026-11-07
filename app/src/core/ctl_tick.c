@@ -531,6 +531,8 @@ static void probe_jog_guard(void)
 	if (!SET.probe_port) return;
 	bool on = ctl_probe_active();
 	uint64_t now = now_ms();
+	/* the probe free again (for PROBE_SETTLE_MS) frees the blocked direction too (owner, R1b) */
+	if (C.probe_block.axis >= 0 && !on && !C.probe_was && now - C.probe_chg_ms >= PROBE_SETTLE_MS) C.probe_block.axis = -1;
 	if (on == C.probe_was) return;
 	bool settled = now - C.probe_chg_ms >= PROBE_SETTLE_MS;
 	C.probe_was = on; C.probe_chg_ms = now;
