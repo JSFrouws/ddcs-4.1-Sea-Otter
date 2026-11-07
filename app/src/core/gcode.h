@@ -127,6 +127,7 @@ typedef struct {
 	 * #5070). Until the machine reports the real result (gc_probe_done) it is the target, as if
 	 * it touched (G31, G38.2, G38.4) or not (G38.3, G38.5) - so a preview takes the normal path */
 	double probe_at[NAXES]; double probe_ok; bool probed;
+	bool cc_force;                /* the program asked for compensation itself: (cutter comp: compensate) */
 	char cmt[64];                 /* the block's comment: the message of #3000 / #3006 */
 	char err[112]; int err_line;
 	char warn[200]; int warn_line, warn_more;

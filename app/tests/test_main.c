@@ -18,6 +18,7 @@ void test_fanuc(void);
 void test_stop_tail(void);
 void test_resume(void);
 void test_probe(void);
+void test_cmoves(void);
 
 static bus_t *bus;
 
@@ -76,6 +77,7 @@ int main(void)
 	test_wcs();
 	test_resume();
 	test_probe();
+	test_cmoves();
 	printf("\n%d passed, %d failed\n", t_pass, t_fail);
 	return t_fail ? 1 : 0;
 }

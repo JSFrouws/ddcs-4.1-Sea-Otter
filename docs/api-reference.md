@@ -278,7 +278,7 @@ curl -X POST --data-binary @part.nc "http://192.168.1.200:8080/api/v1/program/up
 
 | Method | Path | Body | Does |
 |---|---|---|---|
-| POST | `panel/screen` | `{"screen":"files"}` | Show a screen: `run`, `jog`, `files`, `work`, `tools`, `settings`, `macros`, `io` (Jog is refused while something moves) |
+| POST | `panel/screen` | `{"screen":"files"}` | Show a screen: `run`, `jog`, `files`, `work`, `tools`, `settings`, `macros`, `io`, `custom` (Custom moves; Jog is refused while something moves) |
 | POST | `panel/toast` | `{"text":"Coffee break - back at 3"}` | Show a message on the panel (max 63 characters) |
 | POST | `panel/instructions` | see below | Show a checklist card on the Run screen (an agent preparing a job) |
 | DELETE | `panel/instructions` | – | Remove the card |

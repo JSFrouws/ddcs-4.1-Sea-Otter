@@ -455,6 +455,9 @@ static int parse(gc_t *g, char *s, words_t *w)
 			*p = ' ';
 		}
 	}
+	/* a program can choose G41/G42 compensation for itself (the panel's Custom moves do):
+	 * a comment "(cutter comp: compensate)" before the G41/G42 */
+	if (g->cmt[0] && !strcasecmp(g->cmt, "cutter comp: compensate")) g->cc_force = true;
 	const char *p = s;
 	ws(&p);
 	if (*p == '/') {                              /* block delete */
@@ -1225,9 +1228,9 @@ static int exec_block(gc_t *g, words_t *w, bool emit, bool *call65)
 		case 381: return fail(g, "G38.1 not supported (G38.2 - G38.5)");
 		case 320: case 330: case 331: return fail(g, "G%g threading not supported (no spindle encoder)", c / 10.0);
 		case 410: case 420: case 411: case 421:
-			if (SET.gc_cutcomp == 0)
+			if (SET.gc_cutcomp == 0 && !g->cc_force)
 				return fail(g, "G41/G42 refused (Settings > G-code > G41/G42)");
-			if (SET.gc_cutcomp == 1) {
+			if (SET.gc_cutcomp == 1 && !g->cc_force) {
 				g->ccomp = c / 10;
 				warnf(g, "G41/G42 ignored: path cut as programmed (CAM wear mode)");
 				break;

@@ -40,7 +40,7 @@ static void pill(fb_t *fb, int x, int y, const char *t, uint16_t c)
 
 static void topbar(fb_t *fb)
 {
-	static const char *const titles[SCR__N] = { "Run", "Jog", "Files", "Work zero & probe", "Tools", "Settings", "Macros", "Inputs & outputs" };
+	static const char *const titles[SCR__N] = { "Run", "Jog", "Files", "Work zero & probe", "Tools", "Settings", "Macros", "Inputs & outputs", "Custom moves" };
 	gfx_vgrad(fb, 0, 0, SCR_W, TOP_H, RGB(0x16, 0x44, 0x7e), RGB(0x0d, 0x2c, 0x56));
 	gfx_fill(fb, 0, TOP_H - 1, SCR_W, 1, COL_EDGE2);
 	gfx_coral(fb, 0, TOP_H - 6, SCR_W);                     /* coral divider under the top bar */
@@ -196,6 +196,12 @@ static void side_strip(fb_t *fb)
 	side_label(fb, 166, "TAB", tab, tsub, U.ed.on ? 2 : 0);
 	side_label(fb, 309, "SHIFT", s1, s2, U.shift ? 1 : 0);
 	bool running = C.m == M_RUN || C.m == M_HOLD || C.m == M_TOOL;
+	if (U.screen == SCR_CUSTOM && !ctl_busy() && !U.ed.on) {   /* there the keys add steps */
+		side_label(fb, 166, "TAB", "+ Arc right", "add a step", 0);
+		side_label(fb, 309, "SHIFT", "+ Arc left", "add a step", 0);
+		side_label(fb, 453, "MODE", "+ Repeat", "add a step", 0);
+		return;
+	}
 	if (running && U.screen != SCR_RUN) side_label(fb, 453, "MODE", "→ RUN", "program running", 0);   /* MODE returns to the program from any screen */
 	else side_label(fb, 453, "MODE", U.screen == SCR_JOG ? "→ RUN" : lock ? "JOG locked" : "→ JOG", U.screen == SCR_JOG ? "auto" : "manual", lock || U.ed.on ? 2 : 0);
 }

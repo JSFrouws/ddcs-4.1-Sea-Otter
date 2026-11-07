@@ -15,7 +15,7 @@ typedef enum {
 extern const char *const KEY_NAMES[K__N];      /* "F1", "TAB", ... (API / host panel) */
 pkey_t key_by_name(const char *s);
 
-typedef enum { SCR_RUN, SCR_JOG, SCR_FILES, SCR_WORK, SCR_TOOLS, SCR_SETTINGS, SCR_MACROS, SCR_IO, SCR__N } scr_t;
+typedef enum { SCR_RUN, SCR_JOG, SCR_FILES, SCR_WORK, SCR_TOOLS, SCR_SETTINGS, SCR_MACROS, SCR_IO, SCR_CUSTOM, SCR__N } scr_t;
 
 #define MAXFILES 256
 typedef struct {
@@ -100,6 +100,8 @@ void tools_render(fb_t *fb); void tools_key(pkey_t k, bool sh); void tools_sk(sk
 void set_render(fb_t *fb);  void set_key(pkey_t k, bool sh);  void set_sk(sk_t sk[7]);
 void macros_render(fb_t *fb); void macros_key(pkey_t k, bool sh); void macros_sk(sk_t sk[7]);
 void io_render(fb_t *fb);    void io_key(pkey_t k, bool sh);    void io_sk(sk_t sk[7]);
+void custom_render(fb_t *fb); void custom_key(pkey_t k, bool sh); void custom_sk(sk_t sk[7]);
+bool custom_owns(pkey_t k);  /* Custom moves takes Tab / Shift / Mode (its step keys) */
 void run_goto_list(fb_t *fb);
 bool ui_edit_modal(void);                           /* an edit dialog is up: the pendant never jogs */
 int ui_pend_axis(void);

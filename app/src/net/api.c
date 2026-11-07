@@ -592,7 +592,7 @@ void api_handle(const http_req_t *q, http_resp_t *r)
 		resp_text(r, 200, "application/json", "{\"ok\":true}"); return;
 	}
 	if (!strcmp(p, "panel/screen")) {                     /* {"screen":"files"} */
-		static const char *const names[SCR__N] = { "run", "jog", "files", "work", "tools", "settings", "macros", "io" };
+		static const char *const names[SCR__N] = { "run", "jog", "files", "work", "tools", "settings", "macros", "io", "custom" };
 		int sc = -1;
 		if (jstr(b, "screen", s, sizeof s)) for (int i = 0; i < SCR__N; i++) if (!strcasecmp(s, names[i])) sc = i;
 		if (sc < 0) { resp_text(r, 400, "application/json", "{\"error\":\"screen: run, jog, files, work, tools, settings, macros or io\"}"); return; }

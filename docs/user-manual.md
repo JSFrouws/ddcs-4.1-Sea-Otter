@@ -443,6 +443,37 @@ G53 G0 Z{macro.park_z}
 *Settings › Macros* holds the values the package's macros use (park and tool-change
 positions, warm-up speed and time); your own macros can use them too.
 
+## 5a. Custom moves
+For a quick job without a G-code program: facing a side, a slot, a simple outline.
+**Page R**, then **Mode** opens *Custom moves*. Left: the top view of the path in work
+coordinates (the mill is the red dot, the start a ring, the selected step amber). Middle: the
+steps. Right: the six keys beside the screen, which on this screen **add a step after the
+selected one** (so a step can go in between):
+
+| Key | Adds | Asks for |
+|---|---|---|
+| Select | Line | direction (an arrow key), length, rapid |
+| Modify | Angled line | an angle (from X+, counter-clockwise) and a length, **or** an end point relative to here, **or** an absolute end point (work coordinates); rapid |
+| Tab / Shift | Arc right / left | direction: an arrow key for where it starts going, then an arrow at right angles for the side it turns to; radius, arc angle, and a Z change (0 = flat, else a helix) |
+| Cancel | Ramp in | the zig-zag direction (an arrow key), depth, zig-zag width, max angle: it goes down by the depth zig-zagging along that width, never steeper than the angle, and ends where it began |
+| Mode | Repeat | the first step to repeat (its number; it keeps pointing at that step when steps are added or removed before it), how many more times, and the Z per pass. A closed shape goes straight down at its start for the next pass; an open one (facing passes) goes up to safe Z, back to the start and down |
+
+Step 0 is the start: X Y Z (or *Take the current position*), feed, spindle speed (0 = leave
+off) and the tool for compensation. Every step continues from where the one before it
+ended. **Y±** picks a step, **Enter / F2** edits it, **F3** deletes it (a repeat of it goes
+too), **F5** twice clears all steps. In the dialog: **Y±** row, **Enter** edits a number or
+toggles, **F1 OK**, **Cancel** discards.
+
+**F4 Tool comp**: off, left or right of the path, by the start's tool diameter (Tools table),
+whatever *Settings › G-code › G41/G42* says. Begin the cut with a line that leads in from
+outside the part: compensation builds up along it (an arc as the first cut is refused). Ramps
+and the move back for an open repeat are not compensated.
+
+**F1 Run** checks the steps and arms them on the Run page like a macro: **Start** runs them,
+**Reset** cancels, and the loaded program is back afterwards. **F6 Save .nc** writes them as
+`custom-moves.nc` in Local (Files), to keep or edit as G-code. The steps themselves are kept
+over a restart.
+
 ## 6. Settings
 **Page R** → Settings. Left: groups, right: values. Quick press / Modify / Enter starts
 editing. On/off, lists and small numbers change in place with Y± (or hold + wheel); larger
@@ -631,6 +662,8 @@ coordinates, in this order: mirror, scale, rotation; drilling cycles follow them
   A mirror (G51.1) swaps the side, so the tool stays outside a mirrored outside contour.
 - **Ignore**: for programs posted with compensation *computer* / *wear*, where the path
   already is the tool centre (warns).
+- A program can choose **Compensate** for itself with the comment `(cutter comp: compensate)`
+  before its G41/G42 (Custom moves does this, § 5a).
 
 **Drilling cycles.** G98 goes back to the start height, G99 to R. R, Z, Q and P stay in force
 for the next holes. In G91, R is from the start height and Z from R. `K` or `L` repeats the

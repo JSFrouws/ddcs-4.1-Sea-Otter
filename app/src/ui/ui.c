@@ -19,10 +19,10 @@ const char *const UI_SRC_NAMES[3] = { "Local", "USB", "USB (2)" };
 /* user 2026-10-22: Page R turns F1-F6 into the screens; Files sits above View (F4). Jog is not
  * in the menu - Mode goes there directly. F2 / F3 stay Pause / Reset while anything moves. */
 const scr_t PAGE_KEYS[6] = { SCR_RUN, SCR_MACROS, SCR_TOOLS, SCR_FILES, SCR_WORK, SCR_SETTINGS };
-const char *const SCR_SHORT[SCR__N] = { "Run", "Jog", "Files", "Work", "Tools", "Settings", "Macros", "I/O" };
+const char *const SCR_SHORT[SCR__N] = { "Run", "Jog", "Files", "Work", "Tools", "Settings", "Macros", "I/O", "Moves" };
 static const char *const PANES[SCR__N][2] = {
 	{ "Toolpath", "Program" }, { "Jog keys", "Jog setup" }, { "File list", "Preview" },
-	{ "Offsets", "Probe" }, { "Tool table", NULL }, { "Groups", "Values" }, { "Macros", NULL }, { "I/O", NULL } };
+	{ "Offsets", "Probe" }, { "Tool table", NULL }, { "Groups", "Values" }, { "Macros", NULL }, { "I/O", NULL }, { "Steps", NULL } };
 
 pkey_t key_by_name(const char *s)
 {
@@ -133,6 +133,7 @@ void ui_key(pkey_t k)
 		else { U.shift = false; ui_editor_key(k, sh); }
 		return;
 	}
+	if (!U.pagesel && !U.wcssel && !U.homesel && custom_owns(k)) { U.shift = false; custom_key(k, false); return; }
 	if (k == K_SHIFT) { U.shift = !U.shift; C.touch_axis = -1; return; }
 	U.shift = false;
 	/* safety: any key that is not a jog key ends every continuous jog; a second jog key adds
@@ -167,6 +168,7 @@ void ui_key(pkey_t k)
 	}
 	else if (hs) return;                               /* F6 "-", F7 / Cancel: back */
 	else if (ps && (k == K_F7 || k == K_CANCEL)) return;
+	else if (ps && k == K_MODE) ui_goto(SCR_CUSTOM);    /* Page R, then Mode: Custom moves (user 2026-11-07) */
 	else if (k == K_F7 && sh) ui_goto(U.last_screen);
 	else if (k == K_F7) { U.pagesel = true; U.pagesel_t = now_ms(); }
 	else if (k == K_MODE) toggle_mode();
@@ -180,6 +182,7 @@ void ui_key(pkey_t k)
 	case SCR_SETTINGS: set_key(k, sh); break;
 	case SCR_MACROS: macros_key(k, sh); break;
 	case SCR_IO: io_key(k, sh); break;
+	case SCR_CUSTOM: custom_key(k, sh); break;
 	default: break;
 	}
 }
@@ -213,6 +216,7 @@ void ui_render(fb_t *fb)
 	case SCR_SETTINGS: set_render(fb); set_sk(sk); break;
 	case SCR_MACROS: macros_render(fb); macros_sk(sk); break;
 	case SCR_IO: io_render(fb); io_sk(sk); break;
+	case SCR_CUSTOM: custom_render(fb); custom_sk(sk); break;
 	default: break;
 	}
 	gfx_noclip(fb);
@@ -244,7 +248,7 @@ void ui_render(fb_t *fb)
 	if (hmsg_pending()) sk[6] = (sk_t){ U.shift ? "Message" : "Page R", U.shift ? "acknowledge" : "Shift = msg OK", COL_AMBER };
 	if (U.pagesel) {                        /* the screen menu: F1-F6 = the screens */
 		for (int i = 0; i < 6; i++) sk[i] = (sk_t){ SCR_SHORT[PAGE_KEYS[i]], PAGE_KEYS[i] == U.screen ? "screen · here" : "screen" };
-		sk[6] = (sk_t){ "Page R", "close" };
+		sk[6] = (sk_t){ "Page R", "close · Mode: moves" };
 	}
 	if (C.m == M_TOOL) sk[2] = (sk_t){ "Reset", "stop program" };
 	if (ctl_busy()) {                       /* while anything moves, F2/F3 are Pause/Reset everywhere */

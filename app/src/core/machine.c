@@ -204,6 +204,7 @@ const char *can(cmd_t c, const arg_t *a, src_t src)
 	}
 	case C_MACRO: {
 		static macro_t m;
+		if (a->text) { if (!motion_idle(&C.mo)) return "Wait for the jog to finish"; break; }   /* a program made on the panel (Custom moves) */
 		if (!a->path || macro_find(a->path, &m)) return "No such macro (see the Macros page)";
 		if (!motion_idle(&C.mo)) return "Wait for the jog to finish";
 		if (m.needs_homed && !C.homed) { snprintf(why, sizeof why, "%s: home first - it uses machine coordinates", m.name); return why; }
@@ -502,10 +503,24 @@ static void effect(cmd_t c, const arg_t *a, mstate_t from, src_t src)
 		/* arm: the macro becomes the program on the Run page; Start runs it, Pause holds it,
 		 * Reset stops it - and the operator's own program comes back afterwards */
 		macro_t m;
-		if (macro_find(a->path, &m)) break;
-		macro_end();
 		program_t p;
-		if (!macro_load(m.path, m.name, &p)) break;
+		if (a->text) {                                   /* Custom moves: the text as it is, no file, no {placeholders} */
+			memset(&m, 0, sizeof m);
+			snprintf(m.name, sizeof m.name, "%s", a->path ? a->path : "Custom moves");
+			memset(&p, 0, sizeof p);
+			if (program_load_text(&p, m.name, a->text, a->len)) {
+				C.load_err_line = p.err_line;
+				ctl_toast(true, "%s: line %d: %s", m.name, p.err_line + 1, p.err);
+				program_free(&p);
+				break;
+			}
+			C.load_err_line = -1;
+			macro_end();
+		} else {
+			if (macro_find(a->path, &m)) break;
+			macro_end();
+			if (!macro_load(m.path, m.name, &p)) break;
+		}
 		C.saved_prog = C.prog; C.prog = p;
 		C.saved_resume = C.resume_line; C.saved_done = C.work_done; C.saved_armed = C.armed;
 		memcpy(C.saved_run_start, C.run_start, sizeof C.run_start); C.saved_run_start_wcs = C.run_start_wcs;
@@ -661,7 +676,7 @@ bool act(cmd_t c, const arg_t *a, src_t src)
 {
 	static const arg_t none;
 	if (!a) a = &none;
-	if (c == C_START && C.m == M_IDLE && C.macro_on && !macro_refresh()) return false;
+	if (c == C_START && C.m == M_IDLE && C.macro_on && C.macro_path[0] && !macro_refresh()) return false;
 	const char *why = can(c, a, src);
 	if (why) { if (src != SRC_MACHINE) ctl_toast(true, "%s", why); return false; }
 	if (c == C_START && C.m == M_TOOL && !C.tc_confirm) {   /* user: Start asks first, then goes */
