@@ -180,6 +180,19 @@ mm/min second touch. The probe runs on past the touch by about *feed × 40 ms* (
 100 mm/min) while it brakes, so the probe or plate must give way that much: keep the
 search feed slow. The routines are ordinary macro files (`macro-probe-*.nc`); copy one into
 your macros folder to change it, or write your own with G38.2 and `#5061`–`#5063` (§ 10).
+A G38.2 on its own only measures; only the routines (or your own G10 L20) set a work zero.
+
+**On screen:** while the probe input reads touched, an amber **PROBE** shows in the top bar on
+every screen. After a program or routine that probed, the end message shows where it
+touched (e.g. "Finished · probe Z-44.387", work coordinates) for 12 s. The Work page's probe
+pane keeps the last result.
+
+**Jogging into it:** with a probe input set, a touch while jogging (keys or wheel, any axis)
+or during Goto 0 / Safe Z stops the motion with "Probe touched - jog stopped". It brakes on the
+jog's ramp, so it runs on by the jog's braking distance (about 2 mm at 1200 mm/min): jog
+slowly near the work. Moving away from a touch is never stopped. A contact that bounces as it
+closes or lifts off (a loose clip, a real probe) counts once: a bounce shorter than 30 ms
+neither stops a jog nor reads as "already touching" at the next probing move.
 
 ### 3.4 Check, then run
 **F5 TryCut** on Run cycles what Start will do:

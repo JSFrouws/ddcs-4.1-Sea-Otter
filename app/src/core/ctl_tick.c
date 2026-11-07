@@ -213,15 +213,15 @@ void ctl_init(bus_t *bus, bool sim, const char *cfg_path, const char *wd_path)
 	 * small clunk): expect ~1/100-1/50 turn, 0.05-0.1 mm on a 5 mm screw - re-home for precision */
 	if (SET.retain_homed && was_homed && rest) {
 		C.homed = true;
-		ctl_toast(false, "Homed state kept from before the restart (Settings) - re-home for full accuracy");
-	} else if (SET.retain_homed && was_homed) ctl_toast(true, "Not homed: the power went off while the machine was moving");
+		ctl_toast(false, "Homed state kept from before restart - re-home for accuracy");
+	} else if (SET.retain_homed && was_homed) ctl_toast(true, "Not homed: power lost while moving");
 	/* the program it was on, and roughly where (never started by itself) */
 	if (resume_path[0] && program_load(&C.prog, resume_path) == 0) {
 		ctl_run_start_assumed();
 		if (resume_start_wcs >= 0 && resume_start_wcs < NWCS) { memcpy(C.run_start, resume_start, sizeof C.run_start); C.run_start_wcs = resume_start_wcs; }
 		if (resume_at > 0 && resume_at < C.prog.nlines) {
 			C.resume_line = resume_at; C.work_done = resume_at - 1;
-			ctl_toast(false, "Back after a restart: %s, Start continues near line %d - check it first", C.prog.name, resume_at + 1);
+			ctl_toast(false, "Restarted: %s, Start continues near line %d - check first", C.prog.name, resume_at + 1);
 		} else ctl_toast(false, "Back after a restart: %s loaded", C.prog.name);
 	}
 	C.inputs = fpga_inputs(&C.fp);
@@ -230,7 +230,7 @@ void ctl_init(bus_t *bus, bool sim, const char *cfg_path, const char *wd_path)
 		C.lim_dir[a] = C.lim_active[a] ? 2 : 0;
 		if (C.lim_active[a] && C.m == M_IDLE) {          /* active since power-up: direction unknown */
 			C.m = M_LIMIT; C.limit_axis = a; C.limit_dir = 0;
-			ctl_toast(true, "%c limit input active at start-up - check the switch, or its level in Settings", AXIS_CH[a]);
+			ctl_toast(true, "%c limit input active at start-up - check switch or level", AXIS_CH[a]);
 		}
 	}
 }
@@ -338,7 +338,7 @@ static void tool_change(int t)
 	if (SET.tc_mode == 1) {
 		char path[256], err[160];
 		size_t len;
-		if (!tc_macro_path(t, path, sizeof path)) ctl_toast(true, "No toolchange-T%d.nc or toolchange.nc in the macro folders - change by hand", t);
+		if (!tc_macro_path(t, path, sizeof path)) ctl_toast(true, "No toolchange-T%d.nc or toolchange.nc macro - change by hand", t);
 		else {
 			char *text = macro_expand_file(path, &len, err, sizeof err);
 			if (!text) ctl_toast(true, "Tool-change macro: %s - change by hand", err);
@@ -366,7 +366,7 @@ static void tool_change(int t)
 		p[AX_X] = SET.tc[0]; p[AX_Y] = SET.tc[1];
 		move_if(p, 0, true);
 		p[AX_Z] = SET.tc[2];
-	} else if (SET.tc_where == 1) ctl_toast(true, "Not homed - changing the tool here (the tool-change position is in machine coordinates)");
+	} else if (SET.tc_where == 1) ctl_toast(true, "Not homed - changing tool here, not at the set position");
 	move_if(p, 0, true);
 	snprintf(C.pause_msg, sizeof C.pause_msg, "M6: going to change to T%d", t);
 	C.tc_state = TC_GOING;
@@ -466,18 +466,33 @@ static void probe_watch(void)
 /* Everything before the probing move has played and the machine is at rest: check the
  * input now - touched already (or, G38.4/.5, not touching) stops the program without a
  * single step of the probing move - then queue it */
+#define PROBE_SETTLE_MS 30
+static double probe_from[NAXES];
+
 static void probe_start(void)
 {
 	bool real = !C.mo.dry && C.run_mode != ARM_TRYCUT;
 	bool touch = C.probe.kind == PROBE_TOUCH || C.probe.kind == PROBE_TOUCH_ERR;
+	/* a bouncing contact (a loose wire, a real probe lifting off) settles before it is judged:
+	 * a bounce never reads as "already touching" */
+	if (real && now_ms() - C.probe_chg_ms < PROBE_SETTLE_MS) return;
 	if (real && (touch ? ctl_probe_active() : !ctl_probe_active())) {
-		int line = C.probe.line;
 		act(C_STOP, NULL, SRC_MACHINE);
-		ctl_toast(true, touch ? "Line %d: the probe is already touching at the start of the probing move - stopped, nothing moved"
-			: "Line %d: the probe is not touching at the start of G38.4 / G38.5 - stopped, nothing moved", line + 1);
+		ctl_toast(true, touch ? "Probe already touching - nothing moved" : "G38.4/5: probe not touching - nothing moved");
 		return;
 	}
+	memcpy(probe_from, C.mo.pos, sizeof probe_from);
 	if (motion_push(&C.mo, &C.probe.op)) C.probe.queued = true;
+}
+
+/* "Z-44.387" for the axes the probing move travelled (work coordinates) */
+static void probe_where(char *b, size_t n, const double at[NAXES])
+{
+	const double *o = WD.wcs[ctl_prog_wcs()].off;
+	size_t k = 0; b[0] = 0;
+	for (int a = 0; a < NAXES && k < n; a++)
+		if (fabs(C.probe.op.end[a] - probe_from[a]) > 1e-6)
+			k += (size_t)snprintf(b + k, n - k, "%s%c%.3f", k ? " " : "", AXIS_CH[a], at[a] - o[a]);
 }
 
 /* the probing move has stopped and everything has played: the program goes on from here */
@@ -494,15 +509,34 @@ static void probe_finish(void)
 	memcpy(C.gc.pos, C.mo.pos, sizeof C.gc.pos);        /* the next move starts where it really is */
 	C.probe_last.valid = true; C.probe_last.hit = hit;
 	memcpy(C.probe_last.at, at, sizeof at);
+	char where[48];
+	probe_where(where, sizeof where, at);
+	if (hit) snprintf(C.probe_note, sizeof C.probe_note, "probe %s", where);
+	else snprintf(C.probe_note, sizeof C.probe_note, "probe: no contact");
 	if (!hit && (kind == PROBE_TOUCH_ERR || kind == PROBE_LOSE_ERR)) {
 		act(C_STOP, NULL, SRC_MACHINE);
-		ctl_toast(true, kind == PROBE_TOUCH_ERR ? "Line %d: G38.2 - no contact within the move: stopped" : "Line %d: G38.4 - contact not lost within the move: stopped", line + 1);
+		ctl_toast(true, kind == PROBE_TOUCH_ERR ? "G38.2: no contact (line %d)" : "G38.4: contact not lost (line %d)", line + 1);
 		return;
 	}
-	int w = ctl_prog_wcs();
-	const double *o = WD.wcs[w].off;
-	if (hit) ctl_toast(false, "Probe: %s at X%.3f Y%.3f Z%.3f (G%d)", kind <= PROBE_TOUCH_ERR ? "touched" : "released",
-		at[AX_X] - o[AX_X], at[AX_Y] - o[AX_Y], at[AX_Z] - o[AX_Z], 54 + w);
+	if (hit) { ctl_toast(false, "Probe %s %s (G%d)", kind <= PROBE_TOUCH_ERR ? "touched" : "released", where, 54 + ctl_prog_wcs()); C.msg_ms = 8000; }
+}
+
+/* A touch while jogging (keys, wheel, any axis) or during a Goto move stops it (owner,
+ * local-69). Only a touch after the input was free for PROBE_SETTLE_MS counts: a contact
+ * bouncing as it lifts off never stops the jog that moves it away. */
+static void probe_jog_guard(void)
+{
+	if (!SET.probe_port) return;
+	bool on = ctl_probe_active();
+	uint64_t now = now_ms();
+	if (on == C.probe_was) return;
+	bool settled = now - C.probe_chg_ms >= PROBE_SETTLE_MS;
+	C.probe_was = on; C.probe_chg_ms = now;
+	if (!on || !settled || C.mo.dry || motion_idle(&C.mo)) return;
+	if (C.m == M_MOVE) act(C_STOP, NULL, SRC_MACHINE);
+	else if (C.m == M_IDLE || C.m == M_TOOL) motion_stop(&C.mo, false);
+	else return;
+	ctl_toast(true, "Probe touched - jog stopped");
 }
 
 static void motion_events(void)
@@ -571,6 +605,7 @@ static void inputs(void)
 		C.lim_active[a] = on;
 	}
 	probe_watch();
+	probe_jog_guard();
 }
 
 static void outputs(void)
@@ -634,22 +669,22 @@ void ctl_tick(double dt)
 	if (C.mo.fpga_stuck) {                                /* block mode: the FPGA stopped playing its queue (2026-11-01) */
 		C.mo.fpga_stuck = false;
 		if (C.m == M_RUN || C.m == M_HOLD || C.m == M_MOVE) act(C_STOP, NULL, SRC_MACHINE);
-		ctl_toast(true, "The FPGA stopped playing the motion queue (%d blocks stuck) - power-cycle the controller, then home", C.mo.q_est);
+		ctl_toast(true, "Motion queue stuck (%d blocks) - power-cycle, then home", C.mo.q_est);
 	}
 	if (C.mo.rescaled) {
 		C.homed = false;
-		ctl_toast(true, "Steps/mm changed: position re-counted from the motors, nothing moved - home again");
+		ctl_toast(true, "Steps/mm changed: position re-counted, nothing moved - home again");
 		C.mo.rescaled = 0;
 	}
 	if (C.mo.stop_cut) {
-		ctl_toast(true, "Controlled stop took too long - cut dead. Steps may be lost: home again");
+		ctl_toast(true, "Stop took too long - cut dead, home again");
 		C.homed = false;
 		C.mo.stop_cut = false;
 	}
 	if (C.mo.runaway) {
 		C.homed = false;
 		if (C.m == M_RUN || C.m == M_MOVE || C.m == M_HOMING) act(C_STOP, NULL, SRC_MACHINE);
-		ctl_toast(true, "%c: refused a step jump no move can make - stopped, nothing sent. Home again", AXIS_CH[C.mo.runaway - 1]);
+		ctl_toast(true, "%c: impossible step jump refused - stopped, home again", AXIS_CH[C.mo.runaway - 1]);
 		C.mo.runaway = 0;
 	}
 	motion_events();

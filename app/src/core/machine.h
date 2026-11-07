@@ -67,6 +67,9 @@ typedef struct {
 	 * "already touching" first moved Z 0.08 mm) */
 	struct { int kind, line; bool queued, hit; double at[NAXES]; gc_op_t op; } probe;
 	struct { bool valid, hit; double at[NAXES]; } probe_last;   /* the last result (machine), for the screen / API */
+	char probe_note[64];            /* this run's last probe result, shown with "Finished" (owner: it was gone at once) */
+	bool probe_was;                 /* the probe input last tick (a touch while jogging stops the jog) */
+	uint64_t probe_chg_ms;          /* when the probe input last changed (a bouncing contact settles first) */
 	double tc_off[NWCS][NAXES];     /* work offsets when the change began (Z touch-off = new tool length) */
 	char *tc_text; gc_t tc_gc;      /* the tool-change macro, expanded */
 	int resume_line, work_done;
@@ -81,7 +84,7 @@ typedef struct {
 	int touch_axis, touch_dir;     /* last touch-off (same key again = 0) */
 	bool touched[NAXES];
 	int countdown; uint64_t countdown_t;
-	char msg[160]; bool msg_bad; uint64_t msg_t;
+	char msg[160]; bool msg_bad; uint64_t msg_t; uint32_t msg_ms;   /* msg_ms: how long it shows (0 = default) */
 	char pause_msg[96];
 	bool hold_move;                 /* HOLD of a move (Goto 0, Safe Z), not of a program: Start resumes it */
 	char move_name[48];             /* the move in progress, shown on the Run page */

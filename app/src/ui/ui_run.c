@@ -210,7 +210,7 @@ static void rewind_press(void)
 		return;
 	}
 	C.rewind_ask = now_ms();
-	ctl_toast(true, "Go back to the beginning (line 1)? Press Reset again to confirm");
+	ctl_toast(true, "Back to line 1? Press Reset again to confirm");
 }
 
 /* Shift + F5: go to a line - the digit editor, with the program's sections (or its retracts
@@ -223,7 +223,7 @@ static void goto_set(double v, int ctx)
 	if (ctl_busy() || C.m == M_TOOL) { ctl_toast(true, "Stop the program before choosing a line"); return; }
 	C.resume_line = n > 1 ? n - 1 : -1; C.work_done = n - 2;
 	U.prog_line = n - 1; U.pane[SCR_RUN] = 1;
-	ctl_toast(false, n > 1 ? "Start continues from line %d (state rebuilt, approach at safe Z)" : "Start begins at line %d", n);
+	ctl_toast(false, n > 1 ? "Start continues from line %d, approaching at safe Z" : "Start begins at line %d", n);
 }
 
 void run_goto_list(fb_t *fb)
@@ -355,10 +355,10 @@ void run_key(pkey_t k, bool sh)
 		int j[NWCS], nj = 0, at = -1;
 		int cur = ctl_resume_part();
 		for (int i = 0; i < NWCS; i++) if (ctl_wcs_in_job(i)) { if (i == cur) at = nj; j[nj++] = i; }
-		if (ctl_job_parts() < 2) { ctl_toast(false, C.prog.multi_wcs ? "This program switches G54-G59 itself: no multi-part job" : "One part only - mark more WCS as JOB on the Work page"); return; }
+		if (ctl_job_parts() < 2) { ctl_toast(false, C.prog.multi_wcs ? "This program switches G54-G59 itself: no multi-part job" : "One part only - mark more WCS as JOB (Work page)"); return; }
 		if (ctl_busy() || C.m == M_TOOL) { ctl_toast(true, "Stop the program before choosing a part"); return; }
 		C.job_idx = j[(at + 1) % nj]; WD.active = C.job_idx; workdata_save(C.wd_path);   /* the part = the active WCS */
-		ctl_toast(false, SET.job_order ? "Resume on G%d: earlier parts count as finished, later ones as not started" : "Resume on G%d: earlier parts count as done up to this tool's end, later ones up to its start", 54 + C.job_idx);
+		ctl_toast(false, SET.job_order ? "Resume on G%d: earlier parts done, later ones not started" : "Resume on G%d: earlier parts done to this tool's end, later to its start", 54 + C.job_idx);
 		return;
 	}
 	if (k == K_YP) U.prog_line = CLAMP(U.prog_line - 1, 0, n - 1);
@@ -368,6 +368,6 @@ void run_key(pkey_t k, bool sh)
 	else if (k == K_SEL || k == K_ENTER) {
 		if (ctl_busy()) { ctl_toast(true, "Stop the program before choosing a resume line"); return; }
 		C.resume_line = U.prog_line;
-		ctl_toast(false, "Resume line %d - Start restores the modal state, approach at safe Z", U.prog_line + 1);
+		ctl_toast(false, "Resume line %d - Start restores state, approaches at safe Z", U.prog_line + 1);
 	} else if (k == K_CANCEL) { C.resume_line = -1; ctl_toast(false, "Resume point cleared"); }
 }

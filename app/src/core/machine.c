@@ -54,7 +54,7 @@ void ctl_toast(bool bad, const char *fmt, ...)
 	va_start(ap, fmt);
 	vsnprintf(C.msg, sizeof C.msg, fmt, ap);
 	va_end(ap);
-	C.msg_bad = bad; C.msg_t = now_ms();
+	C.msg_bad = bad; C.msg_t = now_ms(); C.msg_ms = 0;
 }
 
 double ctl_work(int a) { return C.mo.pos[a] - WD.wcs[WD.active].off[a]; }
@@ -301,7 +301,7 @@ static void tc_resume(void)
 		double dz = WD.wcs[src].off[AX_Z] - C.tc_off[src][AX_Z];
 		for (int k = 0; k < NWCS; k++)
 			if (ctl_wcs_in_job(k) && fabs(WD.wcs[k].off[AX_Z] - C.tc_off[k][AX_Z]) < 1e-9) { WD.wcs[k].off[AX_Z] += dz; shifted++; }
-		if (shifted) ctl_toast(false, "New tool length: Z %+.3f mm applied to the %d other part%s of the job too", dz, shifted, shifted > 1 ? "s" : "");
+		if (shifted) ctl_toast(false, "New tool length: Z %+.3f mm also applied to %d other part%s", dz, shifted, shifted > 1 ? "s" : "");
 	}
 	workdata_save(C.wd_path);
 	double t[NAXES], via;
@@ -346,7 +346,7 @@ static void start_program(src_t src)
 	C.run_mode = C.armed;
 	int jobs = ctl_job_parts(), keep = ctl_resume_part();
 	if (C.prog.multi_wcs && WD.wcs[0].job + WD.wcs[1].job + WD.wcs[2].job + WD.wcs[3].job + WD.wcs[4].job + WD.wcs[5].job > 0)
-		ctl_toast(false, "This program switches G54-G59 itself: it runs once, the JOB marks are ignored");
+		ctl_toast(false, "Program sets G54-G59 itself: runs once, JOB marks ignored");
 	C.job_idx = -1; C.job_seg = 0;
 	tc_clear();
 	if (jobs > 1) {                                   /* multi-part job: first JOB fixture */
@@ -395,7 +395,7 @@ static void start_program(src_t src)
 			motion_move_to(&C.mo, p, 0, true);
 		}
 		ctl_toast(false, "%s%s", src == SRC_API ? "Started by agent - " : "",
-			C.armed == ARM_RUN ? "Program started" : C.armed == ARM_TRYCUT ? "TryCut: spindle off, Z fixed at the clearance level" : "Simulating - no motion");
+			C.armed == ARM_RUN ? "Program started" : C.armed == ARM_TRYCUT ? "TryCut: spindle off, Z at clearance" : "Simulating - no motion");
 	}
 }
 
@@ -541,15 +541,15 @@ static void effect(cmd_t c, const arg_t *a, mstate_t from, src_t src)
 	case C_START:
 		if (from == M_TOOL) tc_resume();
 		else if (from == M_HOLD) { motion_hold(&C.mo, false); C.pause_msg[0] = 0; ctl_toast(false, C.hold_move ? "%s resumed" : "Resumed", C.move_name); }
-		else start_program(src);
+		else { C.probe_note[0] = 0; start_program(src); }
 		C.countdown = 0;
 		break;
 	case C_TOOL_READY:
 		snprintf(C.pause_msg, sizeof C.pause_msg, "TOOL CHANGE  ·  put in T%d", C.tc_tool);
-		ctl_toast(false, "Change to T%d - jog and touch off as needed, then Start", C.tc_tool);
+		ctl_toast(false, "Change to T%d - touch off if needed, then Start", C.tc_tool);
 		break;
 	case C_COOLANT:
-		if (!SET.out_flood) { ctl_toast(true, "No coolant output set (Settings > Spindle & outputs > M8 output)"); break; }
+		if (!SET.out_flood) { ctl_toast(true, "No M8 output set (Settings > Spindle & outputs)"); break; }
 		C.coolant ^= 1;
 		ctl_toast(false, C.coolant & 1 ? "Coolant ON" : "Coolant OFF");
 		break;
@@ -572,7 +572,7 @@ static void effect(cmd_t c, const arg_t *a, mstate_t from, src_t src)
 			/* user 2026-10-24: never back to line 1 by itself - Start continues where it stopped */
 			C.work_done = C.mo.line;
 			if (!C.macro_on && C.mo.line > 0) C.resume_line = C.mo.line;
-			ctl_toast(false, "Stopped at line %d - Start continues there; Reset twice goes back to line 1", C.work_done + 1);
+			ctl_toast(false, "Stopped at line %d - Start continues; Reset twice: line 1", C.work_done + 1);
 		} else if (from == M_LIMIT) ctl_toast(false, "Program cleared - limit still active, jog off the switch");
 		C.feeding = false; C.countdown = 0; C.pause_msg[0] = 0; C.hold_move = false;
 		all_off(); finish_sim();
@@ -664,8 +664,9 @@ static void effect(cmd_t c, const arg_t *a, mstate_t from, src_t src)
 			ctl_toast(!C.homed, C.homed ? (SET.soft_limits ? "Homed - soft limits active" : "Homed") : "Homing failed: switch not found within travel");
 		} else if (from == M_RUN) {
 			C.work_done = C.prog.nlines - 1; all_off(); finish_sim(); tc_clear();
-			if (C.macro_on) { ctl_toast(false, "Macro %s done", C.macro_name); macro_end(); }
-			else ctl_toast(false, "Program finished");
+			if (C.macro_on) { ctl_toast(false, "%s done%s%s", C.macro_name, C.probe_note[0] ? " · " : "", C.probe_note); macro_end(); }
+			else ctl_toast(false, "Finished%s%s", C.probe_note[0] ? " · " : "", C.probe_note);
+			if (C.probe_note[0]) C.msg_ms = 12000;         /* long enough to read where it touched */
 		} else if (from == M_MOVE) { ctl_toast(false, "%s done", C.move_name[0] ? C.move_name : "Move"); C.move_name[0] = 0; }
 		break;
 	default: break;
@@ -684,7 +685,7 @@ bool act(cmd_t c, const arg_t *a, src_t src)
 		double v = ctl_tc_target(t, &via);
 		const double *o = WD.wcs[ctl_prog_wcs()].off;
 		C.tc_confirm = true;
-		ctl_toast(false, "Start again: straight to X%.3f Y%.3f Z%.3f at %.0f mm/min, then T%d continues",
+		ctl_toast(false, "Start again: to X%.3f Y%.3f Z%.3f at %.0f mm/min, then T%d",
 			t[AX_X] - o[AX_X], t[AX_Y] - o[AX_Y], via - o[AX_Z], v, C.tc_tool);
 		return true;
 	}

@@ -30,9 +30,9 @@ void ui_pendant_nav(int n)
 {
 	if (U.ed.on) { ui_editor_key(n > 0 ? K_XP : K_XM, false); U.dirty = true; return; }
 	extern bool set_inline_active(void);
-	if (set_inline_active()) { ctl_toast(false, "Hold and turn to change the value, quick press to accept"); return; }
+	if (set_inline_active()) { ctl_toast(false, "Hold and turn to change, quick press to accept"); return; }
 	int p = ui_pane();
-	if (U.screen == SCR_JOG && p == 0) { ctl_toast(false, "Hold the dead-man with an axis picked (X Y Z 4) to jog"); return; }
+	if (U.screen == SCR_JOG && p == 0) { ctl_toast(false, "To jog: pick X Y Z 4, hold the dead-man"); return; }
 	if ((U.screen == SCR_RUN && p == 0) || (U.screen == SCR_FILES && p == 1)) { ui_view_key(n > 0 ? K_XP : K_XM); U.dirty = true; return; }
 	nav_key(n, K_YP, K_YM);
 }

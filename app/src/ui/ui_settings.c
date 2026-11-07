@@ -209,8 +209,8 @@ static void changed(const setting_desc_t *d)
 	if (!strcmp(d->key, "display.view")) { U.view.iso = SET.view_iso == 1; U.view.saver = SET.view_iso == 2; }
 	if (!strncmp(d->key, "axis.", 5) && !ctl_busy() && motion_idle(&C.mo)) ctl_apply_axis_config();
 	if (!strcmp(d->key, "api.remote_start"))
-		ctl_toast(false, SET.remote_start ? "Remote START allowed - the panel counts down %d s first, Reset cancels" : "Remote START off - only the panel starts programs", SET.start_delay);
-	if (!strcmp(d->key, "api.on")) ctl_toast(!SET.api, SET.api ? "REST API on - port %d" : "REST API off - nothing on the network can read or control this machine", SET.api_port);
+		ctl_toast(false, SET.remote_start ? "Remote START on - %d s countdown, Reset cancels" : "Remote START off - only the panel starts programs", SET.start_delay);
+	if (!strcmp(d->key, "api.on")) ctl_toast(!SET.api, SET.api ? "REST API on - port %d" : "REST API off - no network access to this machine", SET.api_port);
 }
 
 void set_key(pkey_t k, bool sh)

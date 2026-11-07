@@ -272,7 +272,7 @@ int main(int argc, char **argv)
 				lost_t = t;
 				if (PERF.lost_ms > lost_seen + 20 && mv && !U.view.saver && U.screen == SCR_RUN) {
 					if (++U.view.throttle >= 3) { U.view.saver = true; U.view.auto_saver = true; U.view.throttle = 0;
-						ctl_toast(true, "Wireframe too heavy for this program: switched to the G-code view"); }
+						ctl_toast(true, "Wireframe too heavy - switched to G-code view"); }
 					U.dirty = true;
 				}
 				lost_seen = PERF.lost_ms;

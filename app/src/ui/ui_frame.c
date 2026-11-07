@@ -58,8 +58,12 @@ static void topbar(fb_t *fb)
 	char r[96];
 	snprintf(r, sizeof r, "G%d%s   Homed %s   LAN %s", 54 + WD.active, jobs > 1 ? "  ·  job" : "",
 		C.homed ? "XYZA" : "—", C.agent.on ? "agent" : "panel");
-	int rw = gfx_text_w(&font_12, r);
-	gfx_text_fit(fb, &font_14, x, 12, SCR_W - x - sww - rw - 40, COL_DIM, b);
+	int rw = gfx_text_w(&font_12, r), pw = 0;
+	if (SET.probe_port && ctl_probe_active()) {            /* owner: see a touch outside the I/O screen */
+		pw = gfx_text_w(&font_12, "PROBE") + 18 + 10;
+		pill(fb, SCR_W - sww - rw - 22 - pw, 10, "PROBE", COL_AMBER);
+	}
+	gfx_text_fit(fb, &font_14, x, 12, SCR_W - x - sww - rw - pw - 40, COL_DIM, b);
 	gfx_text(fb, &font_12, SCR_W - sww - rw - 22, 13, COL_DIM, r);
 	gfx_fill(fb, SCR_W - sww - 10, 9, sww, 24, gfx_mix(COL_BG1, sc, 4));
 	gfx_rect(fb, SCR_W - sww - 10, 9, sww, 24, gfx_mix(COL_BG1, sc, 9));
@@ -208,7 +212,7 @@ static void side_strip(fb_t *fb)
 
 static void toast(fb_t *fb)
 {
-	if (!C.msg[0] || now_ms() - C.msg_t > (C.msg_bad ? 3500u : 2500u)) return;
+	if (!C.msg[0] || now_ms() - C.msg_t > (C.msg_ms ? C.msg_ms : C.msg_bad ? 3500u : 2500u)) return;
 	int w = gfx_text_w(&font_14, C.msg) + 28;
 	if (w > CONTENT_W - 20) w = CONTENT_W - 20;
 	int x = (CONTENT_W - w) / 2, y = SCR_H - SK_H - 40;

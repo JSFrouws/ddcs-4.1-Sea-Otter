@@ -96,6 +96,39 @@ void test_probe(void)
 	CHECK(C.probe_last.valid && C.probe_last.hit);
 	CHECK(C.mo.pos[AX_Z] > -45.15 && C.mo.pos[AX_Z] < -44.99);   /* stopped within 0.15 mm past the touch */
 	CHECK(C.m == M_IDLE && SIM.crashes == 0);
+	/* owner (local-69): the result stays readable with "Finished", not gone in 0.4 s */
+	CHECK(strstr(C.msg, "Finished · probe Z-50.0") != NULL && C.msg_ms >= 10000);
+
+	/* a touch while jogging stops the jog (owner, local-69) */
+	{
+		go(200, 100, -45);
+		motion_jog_cont(&C.mo, AX_Z, -1);
+		fx_run(6000);
+		CHECK(!motion_jogging(&C.mo) && strstr(C.msg, "jog stopped") != NULL);
+		printf("  jog Z- onto the block: stopped at Z %.3f (top -50)\n", C.mo.pos[AX_Z]);
+		CHECK(C.mo.pos[AX_Z] > -53 && C.mo.pos[AX_Z] < -49.9);   /* the jog's own braking distance */
+		/* moving away from it: a contact bouncing as it lifts off does not stop the jog */
+		C.msg[0] = 0;
+		SIM.probe_force = true; fx_run(100);
+		motion_jog_cont(&C.mo, AX_Z, 1);
+		fx_run(50);
+		SIM.probe_force = false; fx_run(10); SIM.probe_force = true; fx_run(10); SIM.probe_force = false;
+		fx_run(200);
+		CHECK(motion_jogging(&C.mo) && !strstr(C.msg, "jog stopped"));
+		motion_jog_cont(&C.mo, AX_Z, 0);
+		fx_until_idle(10000);
+	}
+	/* a bounce just before a probing move is not "already touching": it settles first */
+	{
+		go(20, 20, -40);
+		load_text("G21 G90 F300\nG38.3 Z-42\nM30\n");
+		SIM.probe_force = true; fx_run(10); SIM.probe_force = false;
+		act(C_START, NULL, SRC_PANEL);
+		fx_until_idle(600000);
+		CHECK(!strstr(C.msg, "already touching") && C.m == M_IDLE);
+		CHECK_NEAR(C.mo.pos[AX_Z], -42, 1e-6);
+		CHECK(strstr(C.msg, "probe: no contact") != NULL);
+	}
 
 	/* local-58 on the unit: after a touch the app stayed "moving" for good (Start refused) and
 	 * the program never went on. (a) controlled stop off: the touch still brakes on the path,

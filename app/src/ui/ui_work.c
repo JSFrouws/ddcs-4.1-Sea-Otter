@@ -70,7 +70,11 @@ void work_render(fb_t *fb)
 	bool touched = ctl_probe_active();
 	if (!SET.probe_port) snprintf(pr, sizeof pr, "Probe input: not set (Settings > Probe).");
 	else if (ui_pane() == 1 && U.probe < nprobes && probes[U.probe].info[0]) snprintf(pr, sizeof pr, "%.110s", probes[U.probe].info);
-	else snprintf(pr, sizeof pr, "Probe on IN%02d: %s", SET.probe_port, touched ? "TOUCHING" : "free");
+	else if (C.probe_last.valid) {
+		const double *o = WD.wcs[WD.active].off, *p = C.probe_last.at;
+		snprintf(pr, sizeof pr, "Probe IN%02d: %s · last %s X%.3f Y%.3f Z%.3f", SET.probe_port, touched ? "TOUCHING" : "free",
+			C.probe_last.hit ? "touch" : "no contact", p[0] - o[0], p[1] - o[1], p[2] - o[2]);
+	} else snprintf(pr, sizeof pr, "Probe on IN%02d: %s", SET.probe_port, touched ? "TOUCHING" : "free");
 	t[5] = pr;
 	for (int i = 0; i < 6; i++) gfx_text(fb, &font_14, x + 380, py + 10 + i * 21, i == 5 ? (SET.probe_port && !touched ? COL_DIM : COL_AMBER) : COL_DIM, t[i]);
 }
@@ -109,7 +113,7 @@ void work_key(pkey_t k, bool sh)
 		if (ctl_busy() || C.m == M_TOOL) { ctl_toast(true, "Change the job when idle"); return; }
 		for (int i = 0; i < NWCS; i++) WD.wcs[i].job = false;
 		workdata_save(C.wd_path);
-		if (ctl_job_parts() || C.prog.multi_wcs) ctl_toast(false, "Job marks cleared - the WCS the program writes itself stays in the job");
+		if (ctl_job_parts() || C.prog.multi_wcs) ctl_toast(false, "Job marks cleared - WCS set by the G-code stay");
 		else ctl_toast(false, "Job cleared - Start runs on the active WCS only");
 		return;
 	}
@@ -119,8 +123,8 @@ void work_key(pkey_t k, bool sh)
 	wcs_t *r = &WD.wcs[U.wcs_row];
 	if (k == K_F1 || k == K_SEL) { WD.active = U.wcs_row; ctl_toast(false, "G%d active", 54 + U.wcs_row); }
 	else if (k == K_F2) { r->off[U.wcs_col] = C.mo.pos[U.wcs_col]; ctl_toast(false, "G%d %c = current position (work %c is now 0)", 54 + U.wcs_row, AXIS_CH[U.wcs_col], AXIS_CH[U.wcs_col]); }
-	else if (k == K_F4 && ctl_wcs_fixed(U.wcs_row)) ctl_toast(true, "G%d is written by the program's G-code - it stays in the job", 54 + U.wcs_row);
-	else if (k == K_F4 && !r->job && C.prog.multi_wcs) ctl_toast(true, "The loaded program switches G54-G59 itself - a multi-part job would mix them");
+	else if (k == K_F4 && ctl_wcs_fixed(U.wcs_row)) ctl_toast(true, "G%d is set by the G-code - stays in the job", 54 + U.wcs_row);
+	else if (k == K_F4 && !r->job && C.prog.multi_wcs) ctl_toast(true, "Program sets G54-G59 itself - no multi-part job");
 	else if (k == K_F4) { r->job = !r->job; ctl_toast(false, "G%d %s the multi-part job", 54 + U.wcs_row, r->job ? "added to" : "removed from"); }
 	else if (k == K_F5) { memset(r->off, 0, sizeof r->off); ctl_toast(false, "G%d cleared", 54 + U.wcs_row); }
 	else {
