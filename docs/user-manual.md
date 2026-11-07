@@ -581,8 +581,9 @@ says why. An unknown G code refuses; an unknown M code warns.
 | `#5061`–`#5064` | where it touched (work coordinates of the active offset), `#5070` = 1 touched, 0 not |
 
 The machine stops at the touch, and the program continues from where it stopped: the next
-line plans only once the result is known. Touching already at the start (or, for G38.4/.5,
-not touching) stops the program. Refused with cutter compensation on, and with G53.
+line plans only once the result is known. The machine comes to rest before every probing
+move and checks the probe first: touching already (or, for G38.4/.5, not touching) stops the
+program without moving. Refused with cutter compensation on, and with G53.
 Simulate and TryCut do not probe: the move runs to its end as if it touched there. A resume
 past a probing line assumes the same.
 

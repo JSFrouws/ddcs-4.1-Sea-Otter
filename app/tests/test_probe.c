@@ -109,15 +109,17 @@ void test_probe(void)
 	CHECK_NEAR(C.gc.com[0], 0, 0);
 	CHECK_NEAR(C.mo.pos[AX_Z], -20, 1e-6);
 
-	/* touching before it moves: refused at once */
+	/* touching before it moves: refused with not one step of the probing move (test manager,
+	 * local-57: it moved Z 0.08 mm first). The move before it runs to its end as programmed */
 	go(20, 20, -40);
 	SIM.probe_force = true;
-	load_text("G21 G90 F100\nG38.2 Z-45\nM30\n");
+	load_text("G21 G90 F100\nG0 Z-41\nG38.2 Z-45\nM30\n");
 	act(C_START, NULL, SRC_PANEL);
 	fx_until_idle(600000);
 	SIM.probe_force = false;
 	CHECK(strstr(C.msg, "already touching") != NULL);
-	CHECK(C.mo.pos[AX_Z] > -40.1);
+	CHECK(SIM.cnt[AX_Z] == -41 * 2000);
+	CHECK_NEAR(C.mo.pos[AX_Z], -41, 1e-9);
 
 	/* G38.4: inside the block, up until contact is lost (at its top) */
 	go(200, 100, -55);

@@ -430,10 +430,9 @@ static void feed_program(void)
 		if (op.kind == OP_LINE && op.probe) {
 			/* probing: nothing after it may be planned before the result is known - the next
 			 * lines read it (#5061...) and continue from where the probe stopped */
-			if (motion_push(&C.mo, &op)) {
-				C.probe.kind = op.probe; C.probe.line = op.line; C.probe.seen = C.probe.hit = false;
-				C.feed_wait = true;
-			}
+			C.probe.kind = op.probe; C.probe.line = op.line; C.probe.queued = C.probe.hit = false;
+			C.probe.op = op;                               /* queued by probe_start once at rest */
+			C.feed_wait = true;
 			return;
 		}
 		motion_push(&C.mo, &op);
@@ -453,16 +452,6 @@ static void probe_watch(void)
 	bool on = ctl_probe_active();
 	bool touch = C.probe.kind == PROBE_TOUCH || C.probe.kind == PROBE_TOUCH_ERR;
 	bool want = touch ? on : !on;
-	if (!C.probe.seen) {
-		C.probe.seen = true;
-		if (want) {                                      /* touched (or free) before it moved */
-			int line = C.probe.line;
-			act(C_STOP, NULL, SRC_MACHINE);
-			ctl_toast(true, touch ? "Line %d: the probe is already touching at the start of the probing move - stopped"
-				: "Line %d: the probe is not touching at the start of G38.4 / G38.5 - stopped", line + 1);
-			return;
-		}
-	}
 	if (!want) return;
 	if (!m->dry) {
 		int32_t cnt[NAXES];
@@ -472,6 +461,23 @@ static void probe_watch(void)
 	} else memcpy(C.probe.at, m->pos, sizeof C.probe.at);
 	C.probe.hit = true;
 	motion_stop(&C.mo, false);                           /* brakes; what is queued (<= 30 ms) still plays */
+}
+
+/* Everything before the probing move has played and the machine is at rest: check the
+ * input now - touched already (or, G38.4/.5, not touching) stops the program without a
+ * single step of the probing move - then queue it */
+static void probe_start(void)
+{
+	bool real = !C.mo.dry && C.run_mode != ARM_TRYCUT;
+	bool touch = C.probe.kind == PROBE_TOUCH || C.probe.kind == PROBE_TOUCH_ERR;
+	if (real && (touch ? ctl_probe_active() : !ctl_probe_active())) {
+		int line = C.probe.line;
+		act(C_STOP, NULL, SRC_MACHINE);
+		ctl_toast(true, touch ? "Line %d: the probe is already touching at the start of the probing move - stopped, nothing moved"
+			: "Line %d: the probe is not touching at the start of G38.4 / G38.5 - stopped, nothing moved", line + 1);
+		return;
+	}
+	if (motion_push(&C.mo, &C.probe.op)) C.probe.queued = true;
 }
 
 /* the probing move has stopped and everything has played: the program goes on from here */
@@ -648,7 +654,9 @@ void ctl_tick(double dt)
 		C.mo.runaway = 0;
 	}
 	motion_events();
-	if (C.probe.kind && C.m == M_RUN && motion_idle(&C.mo) && C.mo.ev == MEV_NONE) probe_finish();
+	if (C.probe.kind && C.m == M_RUN && motion_idle(&C.mo) && C.mo.ev == MEV_NONE) {
+		if (!C.probe.queued) probe_start(); else probe_finish();
+	}
 	if (C.m == M_MOVE && motion_idle(&C.mo)) act(C_DONE, NULL, SRC_MACHINE);
 	if (C.m == M_RUN && C.tc_state == TC_GOING && motion_idle(&C.mo) && C.mo.ev == MEV_NONE) {
 		C.tc_state = TC_NONE;

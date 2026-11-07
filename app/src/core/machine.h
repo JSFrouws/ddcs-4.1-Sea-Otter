@@ -62,7 +62,10 @@ typedef struct {
 	bool feed_wait;
 	/* probing (G31 / G38.x): the feeder also waits at a probing move until the motion has
 	 * stopped - at the touch, or at its end - and the program continues from where it is */
-	struct { int kind, line; bool seen, hit; double at[NAXES]; } probe;
+	/* queued = false: the probing move waits (op) until all motion before it has played out,
+	 * then the input is checked BEFORE any of it reaches the FPGA (test manager, local-57:
+	 * "already touching" first moved Z 0.08 mm) */
+	struct { int kind, line; bool queued, hit; double at[NAXES]; gc_op_t op; } probe;
 	struct { bool valid, hit; double at[NAXES]; } probe_last;   /* the last result (machine), for the screen / API */
 	double tc_off[NWCS][NAXES];     /* work offsets when the change began (Z touch-off = new tool length) */
 	char *tc_text; gc_t tc_gc;      /* the tool-change macro, expanded */
