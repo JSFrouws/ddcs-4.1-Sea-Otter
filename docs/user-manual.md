@@ -477,10 +477,19 @@ ended. **Y±** picks a step, **Enter / F2** edits it, **F3** deletes it (a repea
 too), **F5** twice clears all steps. In the dialog: **Y±** row, **Enter** edits a number or
 toggles, **F1 OK**, **Cancel** discards.
 
-**F4 Tool comp**: off, left or right of the path, by the start's tool diameter (Tools table),
-whatever *Settings › G-code › G41/G42* says. Begin the cut with a line that leads in from
-outside the part: compensation builds up along it (an arc as the first cut is refused). Ramps
-and the move back for an open repeat are not compensated.
+**F4 Tool comp**: off, left or right of the path (seen in the direction of travel), by half the
+start's tool diameter from the Tools table. The steps themselves are offset; no G41/G42 is
+used, so *Settings › G-code › G41/G42* doesn't matter here. The preview shows the tool centre.
+- A **closed** shape (it ends where it began) is offset all the way round. Lines move sideways
+  and arcs get a radius that is larger or smaller by the tool radius. Where two moves meet,
+  they are lengthened or shortened so the corners meet: a 20 × 20 square cut on the outside
+  with a 6 mm tool runs as a 26 × 26 square, and its start point itself is never touched.
+  An outside corner too sharp for that (a spike) is rounded around its tip instead.
+- An **open** path is shifted sideways by the radius, its start and end included.
+- The moves between cuts follow the offset: going to the start, plunges, ramps and the
+  returns of a repeat all end on the offset start of the cut after them.
+- Refused, with the step named: an arc on the inside smaller than the tool radius, an inside
+  corner or a move too short for the tool, a tool without a diameter.
 
 **F1 Run** checks the steps and arms them on the Run page like a macro: **Start** runs them,
 **Reset** cancels, and the loaded program is back afterwards. **F6 Save .nc** writes them as
@@ -676,7 +685,7 @@ coordinates, in this order: mirror, scale, rotation; drilling cycles follow them
 - **Ignore**: for programs posted with compensation *computer* / *wear*, where the path
   already is the tool centre (warns).
 - A program can choose **Compensate** for itself with the comment `(cutter comp: compensate)`
-  before its G41/G42 (Custom moves does this, § 5a).
+  before its G41/G42. (Custom moves doesn't need it: it offsets its path itself, § 5a.)
 
 **Drilling cycles.** G98 goes back to the start height, G99 to R. R, Z, Q and P stay in force
 for the next holes. In G91, R is from the start height and Z from R. `K` or `L` repeats the

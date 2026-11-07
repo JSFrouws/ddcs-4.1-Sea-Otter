@@ -14,8 +14,9 @@
  *             an angle; ends where it began
  *   repeat    the steps from step N up to here, again count times, each time Z lower by a step
  *             (N follows its step when steps are inserted or removed before it)
- * Tool compensation (off / left / right of the path, the tool's diameter from the Tools
- * table) is applied to the cutting moves after the start and the ramps. */
+ * Tool compensation (off / left / right of the path, half the tool's diameter from the Tools
+ * table) offsets the path itself: a closed shape all round with its corners meeting, an open
+ * one sideways with its start; no G41/G42 (cmoves.c, "the offset"). */
 #ifndef CMOVES_H
 #define CMOVES_H
 #include "../common.h"

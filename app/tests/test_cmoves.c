@@ -132,17 +132,18 @@ void test_cmoves(void)
 	P.s[2].target = P.s[2].id;
 	CHECK(cm_gcode(&P, buf, sizeof buf, NULL, err, sizeof err) < 0 && strstr(err, "Step 2"));
 
-	/* tool compensation: compensates even with Settings > G-code > G41/G42 = Refuse; the cut
-	 * must start with a line */
+	/* tool compensation (owner, local-78): the path itself is offset by the tool radius, no
+	 * G41/G42. Closed: the whole contour, corners meeting; open: shifted sideways, start too */
 	SET.gc_cutcomp = 0;
-	WD.tool[1].dia = 6;
+	WD.tool[1].dia = 6;                                     /* R 3 */
 	cm_init(&P);
-	P.s[0].x = -10; P.s[0].y = 0; P.s[0].z = -1; P.s[0].tool = 2; P.comp = 2;   /* right of the path */
-	s = cm_new(&P, CM_LINE); s.dir = CM_XP; s.len = 10; cm_insert(&P, 1, &s);   /* lead in to (0,0) */
-	s = cm_new(&P, CM_LINE); s.dir = CM_YP; s.len = 20; cm_insert(&P, 2, &s);
-	s = cm_new(&P, CM_LINE); s.dir = CM_XP; s.len = 20; cm_insert(&P, 3, &s);
+	P.s[0].x = 0; P.s[0].y = 0; P.s[0].z = -1; P.s[0].tool = 2; P.comp = 2;   /* right of a CCW square = outside */
+	for (int i = 0; i < 4; i++) { s = cm_new(&P, CM_LINE); s.dir = (int8_t)dirs[i]; s.len = 20; cm_insert(&P, P.n, &s); }
 	n = cm_gcode(&P, buf, sizeof buf, NULL, err, sizeof err);
-	CHECK(n > 0 && strstr(buf, "(cutter comp: compensate)") && strstr(buf, "G42 D2"));
+	CHECK(n > 0 && !strstr(buf, "G41") && !strstr(buf, "G42"));
+	CHECK(strstr(buf, "G0 X-3.0000 Y-3.0000\n") && strstr(buf, "G1 X23.0000 Y-3.0000") && strstr(buf, "G1 X23.0000 Y23.0000")
+		&& strstr(buf, "G1 X-3.0000 Y23.0000") && strstr(buf, "G1 X-3.0000 Y-3.0000"));
+	CHECK(!strstr(buf, "X0.0000 Y0.0000"));                 /* 0,0 itself is never reached */
 	{
 		program_t pg; memset(&pg, 0, sizeof pg);
 		int r = program_load_text(&pg, "cm.nc", buf, (size_t)n);
@@ -150,10 +151,57 @@ void test_cmoves(void)
 		CHECK(r == 0);
 		program_free(&pg);
 	}
+	P.comp = 1;                                             /* left = inside */
+	n = cm_gcode(&P, buf, sizeof buf, NULL, err, sizeof err);
+	CHECK(n > 0 && strstr(buf, "G0 X3.0000 Y3.0000\n") && strstr(buf, "G1 X17.0000 Y3.0000") && strstr(buf, "G1 X3.0000 Y3.0000"));
+	/* passes down (closed repeat): each pass the same offset square, down at its corner */
+	s = cm_new(&P, CM_REPEAT); s.target = P.s[1].id; s.count = 2; s.zstep = -1; cm_insert(&P, P.n, &s);
+	n = cm_gcode(&P, buf, sizeof buf, NULL, err, sizeof err);
+	CHECK(n > 0 && strstr(buf, "G1 X3.0000 Y3.0000 Z-1.0000\nG1 Z-2.0000\nG1 X17.0000 Y3.0000 Z-2.0000") != NULL);
+	CHECK(run_gc(buf, n, e, &zmin, NULL) == 0 && fabs(zmin + 3) < 1e-9);
+	/* open: the owner's case, a line Y0 -> Y100, comp left, tool 10 mm: X-5 all the way */
+	WD.tool[1].dia = 10;
+	cm_init(&P);
+	P.s[0].z = -1; P.s[0].tool = 2; P.comp = 1;
+	s = cm_new(&P, CM_LINE); s.dir = CM_YP; s.len = 100; cm_insert(&P, 1, &s);
+	n = cm_gcode(&P, buf, sizeof buf, NULL, err, sizeof err);
+	CHECK(n > 0 && strstr(buf, "G0 X-5.0000 Y0.0000\n") && strstr(buf, "G1 X-5.0000 Y100.0000 Z-1.0000"));
+	/* an arc in the contour: a slot end (line, half circle, line back): offset radius 5 + 3 */
+	WD.tool[1].dia = 6;
+	cm_init(&P);
+	P.s[0].z = -1; P.s[0].tool = 2; P.comp = 2;
+	s = cm_new(&P, CM_LINE); s.dir = CM_XP; s.len = 20; cm_insert(&P, 1, &s);
+	s = cm_new(&P, CM_ARC); s.dir = CM_XP; s.turn = 1; s.r = 5; s.sweep = 180; cm_insert(&P, 2, &s);
+	s = cm_new(&P, CM_LINE); s.dir = CM_XM; s.len = 20; cm_insert(&P, 3, &s);
+	s = cm_new(&P, CM_ARC); s.dir = CM_XM; s.turn = 1; s.r = 5; s.sweep = 180; cm_insert(&P, 4, &s);
+	n = cm_gcode(&P, buf, sizeof buf, NULL, err, sizeof err);
+	CHECK(n > 0 && strstr(buf, "G1 X20.0000 Y-3.0000") && strstr(buf, "G3 X20.0000 Y13.0000 Z-1.0000 I0.0000 J8.0000"));
 	CHECK(run_gc(buf, n, e, &zmin, NULL) == 0);
-	cm_remove(&P, 1);                                   /* now the first cut ... */
-	s = cm_new(&P, CM_ARC); cm_insert(&P, 1, &s);       /* ... is an arc */
-	CHECK(cm_gcode(&P, buf, sizeof buf, NULL, err, sizeof err) < 0 && strstr(err, "lead in"));
+	P.comp = 1;                                             /* inside: R 5 - 3 = 2 */
+	n = cm_gcode(&P, buf, sizeof buf, NULL, err, sizeof err);
+	CHECK(n > 0 && strstr(buf, "G3 X20.0000 Y7.0000 Z-1.0000 I0.0000 J2.0000") && run_gc(buf, n, e, &zmin, NULL) == 0);
+	WD.tool[1].dia = 12;                                    /* R 6 > the arc's 5 on the inside */
+	CHECK(cm_gcode(&P, buf, sizeof buf, NULL, err, sizeof err) < 0 && strstr(err, "Step 2") && strstr(err, "tool radius"));
+	/* a spike too sharp to mitre (10 degrees): rounded around its tip */
+	WD.tool[1].dia = 6;
+	cm_init(&P);
+	P.s[0].z = -1; P.s[0].tool = 2; P.comp = 2;
+	s = cm_new(&P, CM_LINE); s.dir = CM_XP; s.len = 30; cm_insert(&P, 1, &s);
+	s = cm_new(&P, CM_ANGLE); s.mode = CM_BY_ANGLE; s.ang = 170; s.len = 30; cm_insert(&P, 2, &s);   /* back at 10 degrees: a left turn, right side = outside */
+	n = cm_gcode(&P, buf, sizeof buf, NULL, err, sizeof err);
+	CHECK(n > 0 && strstr(buf, "G3 ") && run_gc(buf, n, e, &zmin, NULL) == 0);
+	/* the same spike on the inside: no room for the tool */
+	P.comp = 1;
+	CHECK(cm_gcode(&P, buf, sizeof buf, NULL, err, sizeof err) < 0 && strstr(err, "tool radius"));
+	/* comp needs a tool with a diameter */
+	WD.tool[1].dia = 0;
+	CHECK(cm_gcode(&P, buf, sizeof buf, NULL, err, sizeof err) < 0 && strstr(err, "diameter"));
+	WD.tool[1].dia = 6;
+	/* an arc first is fine now (nothing to lead in) */
+	cm_init(&P);
+	P.s[0].z = -1; P.s[0].tool = 2; P.comp = 2;
+	s = cm_new(&P, CM_ARC); cm_insert(&P, 1, &s);
+	CHECK(cm_gcode(&P, buf, sizeof buf, NULL, err, sizeof err) > 0);
 	P.comp = 0;
 	CHECK(cm_gcode(&P, buf, sizeof buf, NULL, err, sizeof err) > 0);
 

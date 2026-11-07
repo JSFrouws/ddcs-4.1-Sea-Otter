@@ -388,21 +388,24 @@ void custom_render(fb_t *fb)
 		snprintf(b, sizeof b, "%2d  %s", i, d);
 		gfx_text_fit(fb, &font_14, lx + 10, y, lw - 20, P.s[i].kind == CM_REPEAT ? COL_AMBER : COL_TXT, b);
 	}
-	/* the six buttons, laid out like the keys beside the screen */
-	int bx = lx + lw + 8, bw = (CONTENT_W - bx - 8 - 6) / 2, bh = 74;
+	/* the six buttons, in the rows of the keys beside the screen (owner, local-78): each row
+	 * centred on its side hint (Tab 166, Shift 309, Mode 453), the Tab / Shift / Mode button
+	 * next to it, Select / Modify / Cancel beside that */
+	int bx = lx + lw + 8, bw = (CONTENT_W - bx - 8 - 6) / 2, bh = 104;
+	static const int ROW_Y[3] = { 166, 309, 453 };
 	static const struct { pkey_t k; int kind; const char *label, *key; } B[6] = {
-		{ K_TAB, CM_ARC + 100, "Arc right", "Tab" }, { K_SEL, CM_LINE, "Line", "Select" },
-		{ K_SHIFT, CM_ARC, "Arc left", "Shift" }, { K_MOD, CM_ANGLE, "Angled line", "Modify" },
-		{ K_MODE, CM_REPEAT, "Repeat", "Mode" }, { K_CANCEL, CM_RAMP, "Ramp in", "Cancel" } };
+		{ K_SEL, CM_LINE, "Line", "Select" }, { K_TAB, CM_ARC + 100, "Arc right", "Tab" },
+		{ K_MOD, CM_ANGLE, "Angled line", "Modify" }, { K_SHIFT, CM_ARC, "Arc left", "Shift" },
+		{ K_CANCEL, CM_RAMP, "Ramp in", "Cancel" }, { K_MODE, CM_REPEAT, "Repeat", "Mode" } };
 	for (int i = 0; i < 6; i++) {
-		int qx = bx + (i % 2) * (bw + 6), qy = top + (i / 2) * (bh + 6);
+		int qx = bx + (i % 2) * (bw + 6), qy = ROW_Y[i / 2] - bh / 2;
 		gfx_panel(fb, qx, qy, bw, bh, false);
-		icon(fb, B[i].kind, qx + bw / 2, qy + 22, COL_CYAN);
-		gfx_text_c(fb, &font_14, qx + bw / 2, qy + 38, COL_TXT, B[i].label);
-		gfx_text_c(fb, &font_12, qx + bw / 2, qy + 56, COL_DIM2, B[i].key);
+		icon(fb, B[i].kind, qx + bw / 2, qy + 32, COL_CYAN);
+		gfx_text_c(fb, &font_14, qx + bw / 2, qy + 52, COL_TXT, B[i].label);
+		gfx_text_c(fb, &font_12, qx + bw / 2, qy + 72, COL_DIM2, B[i].key);
 	}
-	gfx_text_fit(fb, &font_12, bx, top + 3 * (bh + 6) + 6, CONTENT_W - bx - 8, COL_DIM, "A key adds that step after");
-	gfx_text_fit(fb, &font_12, bx, top + 3 * (bh + 6) + 22, CONTENT_W - bx - 8, COL_DIM, "the selected one.");
+	gfx_text_fit(fb, &font_12, bx, top + 2, CONTENT_W - bx - 8, COL_DIM, "A key adds that step after");
+	gfx_text_fit(fb, &font_12, bx, top + 18, CONTENT_W - bx - 8, COL_DIM, "the selected one.");
 	if (!D.on) return;
 	/* the dialog */
 	row_t r[12];
