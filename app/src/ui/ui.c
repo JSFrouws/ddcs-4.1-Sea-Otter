@@ -80,6 +80,7 @@ void ui_goto(scr_t s)
 	U.screen = s;
 	if (U.screen == SCR_FILES) ui_scan_files();
 	if (U.screen == SCR_MACROS) { extern void macros_scan(void); macros_scan(); }
+	if (U.screen == SCR_WORK) { extern void probes_scan(void); probes_scan(); }
 }
 
 /* MODE swaps Run and Jog; while a program runs it always returns to it, from any screen

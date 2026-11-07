@@ -101,6 +101,13 @@ static void status(http_resp_t *r)
 	bool est_left;
 	double est_t_now = est_now(&est_left);
 	static const char *const OUTN[] = { "-", "OUT1", "OUT2", "OUT3" }, *const AXO[] = { "-", "X", "Y", "Z", "A" };
+	char probe_in[8] = "-", probe_last[160] = "null";
+	if (SET.probe_port) snprintf(probe_in, sizeof probe_in, "IN%02d", SET.probe_port);
+	if (C.probe_last.valid) {
+		const double *o = WD.wcs[WD.active].off, *p = C.probe_last.at;
+		snprintf(probe_last, sizeof probe_last, "{\"touched\":%s,\"machine\":{\"x\":%.4f,\"y\":%.4f,\"z\":%.4f},\"work\":{\"x\":%.4f,\"y\":%.4f,\"z\":%.4f}}",
+			C.probe_last.hit ? "true" : "false", p[0], p[1], p[2], p[0] - o[0], p[1] - o[1], p[2] - o[2]);
+	}
 	resp_text(r, 200, "application/json",
 		"{\"state\":\"%s\",\"moving\":%s,\"homed\":%s,\"machine\":{\"x\":%s,\"y\":%s,\"z\":%s,\"a\":%s},"
 		"\"work\":{\"x\":%s,\"y\":%s,\"z\":%s,\"a\":%s},\"wcs\":\"G%d\",\"program\":{\"name\":\"%s\",\"loaded\":%s,\"lines\":%d,\"line\":%d},"
@@ -110,6 +117,7 @@ static void status(http_resp_t *r)
 		"\"posChecks\":%u,\"posFaults\":%u,\"posErr\":[%d,%d,%d,%d],\"faultLine\":%d,\"busErrors\":%u,\"busRetries\":%u,\"busErrno\":%d,\"blocks\":%u,\"queue\":%d,\"fpgaHalted\":%s,"
 		"\"perf\":{\"loops\":%u,\"tickUs\":%u,\"tickUsMax\":%u,\"renderUs\":%u,\"renderUsMax\":%u,\"drawUs\":%u,\"presentUs\":%u,\"gapMsMax\":%u,\"motionMs\":%llu,\"lostMs\":%llu,\"replanIters\":%u,\"stalls\":%u},\"tool\":{\"loaded\":%d,\"changeTo\":%d,\"confirm\":%s},\"jobPart\":\"%s\",\"estimate\":{\"seconds\":%.0f,\"remaining\":%s,\"feed\":%d,\"exact\":%s},\"inputs\":%u,\"pendant\":{\"raw\":%u,\"held\":%s,\"axis\":%d,\"mult\":%d,\"estop\":%s,\"wheel\":%d},"
 		"\"drives\":{\"on\":%s,\"enableOut\":\"%s\",\"enableOn\":\"%s\"},\"outputs\":%u,\"axisOutputs\":{\"x\":\"%s\",\"y\":\"%s\",\"z\":\"%s\",\"a\":\"%s\"},\"blockedBursts\":%u,"
+		"\"probe\":{\"input\":\"%s\",\"touching\":%s,\"last\":%s},"
 		"\"message\":\"%s\",\"hmiMessage\":%s,\"driverWarning\":\"%s\",\"macro\":\"%s\",\"backend\":\"%s\",\"frame\":%u}",
 		STATE_NAMES[C.m], motion_idle(&C.mo) ? "false" : "true", C.homed ? "true" : "false", pos[0], pos[1], pos[2], pos[3], wp[0], wp[1], wp[2], wp[3], 54 + WD.active,
 		nm, C.prog.loaded ? "true" : "false", C.prog.nlines, ctl_cur_line() + 1,
@@ -125,6 +133,7 @@ static void status(http_resp_t *r)
 		(unsigned)C.inputs, (unsigned)C.pend.raw, C.pend.held ? "true" : "false", C.pend.axis, C.pend.mult, C.pend.estop ? "true" : "false", (int)U.wheel_total,
 		C.m != M_OFF ? "true" : "false", OUTN[CLAMP(SET.out_enable, 0, 3)], SET.enable_level ? "high" : "low", (unsigned)C.fp.outputs,
 		AXO[CLAMP(SET.ax[0].output, 0, 4)], AXO[CLAMP(SET.ax[1].output, 0, 4)], AXO[CLAMP(SET.ax[2].output, 0, 4)], AXO[CLAMP(SET.ax[3].output, 0, 4)], C.mo.blocked,
+		probe_in, ctl_probe_active() ? "true" : "false", probe_last,
 		msg, hm, dw, mac, C.sim ? "sim" : "real", DSP ? DSP->frame_no : 0);
 }
 
@@ -455,6 +464,7 @@ void api_handle(const http_req_t *q, http_resp_t *r)
 		if (jnum(b, "wheel", &v)) SIM.wheel = (uint16_t)(SIM.wheel + (int)v);
 		if (jbool(b, "pendantEstop", &bv)) SIM.pendant_estop = bv;
 		if (jbool(b, "estop", &bv)) SIM.ext_estop = bv;
+		if (jbool(b, "probe", &bv)) SIM.probe_force = bv;   /* the simulated probe touches (true) or follows its block again */
 		if (jstr(b, "limit", s, sizeof s)) { int ax = axis_of(s); if (ax >= 0) SIM.switch_at[ax] = SIM.pos[ax] + (SIM.switch_side[ax] < 0 ? 4000 : -4000); }
 		resp_text(r, 200, "application/json", "{\"ok\":true}");
 		return;

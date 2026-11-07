@@ -271,6 +271,13 @@ void motion_move_to(motion_t *m, const double t[NAXES], double feed, bool rapid)
 
 void motion_hold(motion_t *m, bool on) { m->hold = on; }
 
+/* a probing move running, or next in the queue */
+bool motion_probing(const motion_t *m)
+{
+	if (m->active && m->op.kind == OP_LINE && m->op.probe) return true;
+	return m->qn && m->q[(m->qh + m->qn - 1) % MQ_LEN].probe;
+}
+
 static void flush_queue(motion_t *m) { m->qn = 0; m->qdist = 0; m->replan_from = -1; }
 
 /* A controlled stop (braking on the ramp past a switch or the E-stop) gets a hard time bound:
@@ -770,6 +777,8 @@ static void tick_blocks(motion_t *m, double dt)
 	rescale(m);
 	if (m->stopping && (m->stop_left -= dt) < 0) { motion_stop(m, true); m->stop_cut = true; }
 	int target = (m->feed_ahead_ms > SET.queue_ms ? m->feed_ahead_ms : SET.queue_ms) / 10;
+	/* probing: only 30 ms queued - what is queued still plays after the touch (overtravel) */
+	if (motion_probing(m) && target > PROBE_QUEUE_BLOCKS) target = PROBE_QUEUE_BLOCKS;
 	if (target < 1) target = 1;
 	m->feed_ahead_ms = 0;
 	/* The FPGA stopped playing (2026-11-01: a bad word in a block did it): blocks queued, the

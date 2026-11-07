@@ -97,6 +97,8 @@ void motion_jog_cont(motion_t *m, int axis, int dir); /* dir 0 = stop that axis 
 bool motion_jogging(const motion_t *m);               /* any continuous jog held */
 void motion_nudge(motion_t *m, int axis, double mm);
 void motion_hold(motion_t *m, bool on);
+#define PROBE_QUEUE_BLOCKS 3
+bool motion_probing(const motion_t *m);               /* a probing move runs or is queued */
 void motion_stop(motion_t *m, bool immediate);        /* controlled: decel, then flush */
 void motion_home(motion_t *m, int axis);       /* axis -1 = all, in the configured order */
 void motion_set_pos(motion_t *m, int axis, double mm);

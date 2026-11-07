@@ -183,7 +183,14 @@ const char *can(cmd_t c, const arg_t *a, src_t src)
 	case C_PAUSE:
 		if (C.m == M_TOOL && motion_idle(&C.mo)) return "Nothing to pause";
 		break;
-	case C_PROBE: return "No probe input is configured on this machine";
+	case C_PROBE: {
+		static macro_t m;
+		if (!SET.probe_port) return "No probe input set (Settings > Probe > Probe input)";
+		if (!a->path || macro_find(a->path, &m)) return "No such probe macro (see the Macros page)";
+		if (!motion_idle(&C.mo)) return "Wait for the jog to finish";
+		if (m.needs_homed && !C.homed) { snprintf(why, sizeof why, "%s: home first - it uses machine coordinates", m.name); return why; }
+		break;
+	}
 	case C_GOTOZERO: {
 		if (!motion_idle(&C.mo)) return "Wait for the jog to finish";
 		double t[NAXES];
@@ -215,7 +222,6 @@ static mstate_t next_state(cmd_t c, mstate_t f)
 	case C_DRIVES_ON: return M_IDLE;
 	case C_DRIVES_OFF: return M_OFF;
 	case C_HOME: return M_HOMING;
-	case C_PROBE: return M_PROBING;
 	case C_GOTOZERO: return M_MOVE;
 	case C_START: return f == M_HOLD && C.hold_move ? M_MOVE : M_RUN;
 	case C_PAUSE: return f == M_RUN || f == M_MOVE ? M_HOLD : f == M_TOOL ? M_TOOL : M_IDLE;
@@ -235,6 +241,7 @@ static void all_off(void) { C.spindle = false; C.coolant = 0; }
 static void tc_clear(void)
 {
 	C.tc_state = TC_NONE; C.tc_confirm = false; C.feed_wait = false;
+	C.probe.kind = 0;
 	free(C.tc_text); C.tc_text = NULL;
 }
 
@@ -490,6 +497,7 @@ static void effect(cmd_t c, const arg_t *a, mstate_t from, src_t src)
 		ctl_toast(false, "G%d: Z up to safe height, then XY to 0", 54 + WD.active);
 		break;
 	}
+	case C_PROBE:                                        /* a probe routine is a macro: armed, Start runs it */
 	case C_MACRO: {
 		/* arm: the macro becomes the program on the Run page; Start runs it, Pause holds it,
 		 * Reset stops it - and the operator's own program comes back afterwards */

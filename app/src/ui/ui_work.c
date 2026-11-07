@@ -1,9 +1,23 @@
 /* Work zero & probe (G54-G59 table, multi-part job flags) and the Tools table. */
 #include <stdio.h>
 #include <string.h>
+#include <strings.h>
 #include "ui.h"
+#include "../core/macro.h"
 
-static const char *const PROBES[] = { "Z touch plate", "Tool length (fixed sensor)", "Edge X / Y", "Outside corner", "Bore / boss centre" };
+/* the probe routines are the macros whose name starts with "Probe" (macro-probe-*.nc in the
+ * package; add your own in the macros folder): select arms one, Start runs it */
+static macro_t probes[MACRO_MAX];
+static int nprobes = -1;
+
+void probes_scan(void)
+{
+	static macro_t all[MACRO_MAX];
+	int n = macro_scan(all, MACRO_MAX);
+	nprobes = 0;
+	for (int i = 0; i < n; i++) if (!strncasecmp(all[i].name, "probe", 5)) probes[nprobes++] = all[i];
+	if (U.probe >= nprobes) U.probe = nprobes > 0 ? nprobes - 1 : 0;
+}
 
 void work_render(fb_t *fb)
 {
@@ -36,11 +50,14 @@ void work_render(fb_t *fb)
 	}
 	int py = top + th + 8, ph = bot - py;
 	gfx_panel(fb, x, py, 360, ph, ui_pane() == 1);
-	gfx_text(fb, &font_12, x + 10, py + 6, COL_DIM, "PROBE ROUTINES  ·  SELECT RUNS");
-	for (int i = 0; i < (int)ARRAY_LEN(PROBES) && 28 + i * 22 < ph - 10; i++) {
-		int y = py + 26 + i * 22;
+	if (nprobes < 0) probes_scan();
+	gfx_text(fb, &font_12, x + 10, py + 6, COL_DIM, "PROBE ROUTINES  ·  SELECT ARMS, START RUNS");
+	if (!nprobes) gfx_text(fb, &font_14, x + 12, py + 26, COL_DIM, "No macro-probe-*.nc found");
+	int rows = (ph - 34) / 22, first = U.probe >= rows ? U.probe - rows + 1 : 0;
+	for (int i = first; i < nprobes && i - first < rows; i++) {
+		int y = py + 26 + (i - first) * 22;
 		if (ui_pane() == 1 && i == U.probe) gfx_fill(fb, x + 2, y - 2, 356, 22, RGB(0x17, 0x4a, 0x78));
-		gfx_text(fb, &font_14, x + 12, y, COL_TXT, PROBES[i]);
+		gfx_text(fb, &font_14, x + 12, y, COL_TXT, probes[i].name);
 	}
 	gfx_panel(fb, x + 368, py, w - 368, ph, false);
 	const char *t[] = { "Several workpieces: give each its own WCS, touch each off in",
@@ -48,8 +65,14 @@ void work_render(fb_t *fb)
 		"changes it once, does all parts again. Safe Z between parts.",
 		"In G-code = the program writes that G54-G59 itself: it is in",
 		"the job and stays there. Shift + F4 clears the other marks.",
-		"Probe input: not configured on this machine." };
-	for (int i = 0; i < 6; i++) gfx_text(fb, &font_14, x + 380, py + 10 + i * 21, i == 5 ? COL_AMBER : COL_DIM, t[i]);
+		"" };
+	char pr[120];
+	bool touched = ctl_probe_active();
+	if (!SET.probe_port) snprintf(pr, sizeof pr, "Probe input: not set (Settings > Probe).");
+	else if (ui_pane() == 1 && U.probe < nprobes && probes[U.probe].info[0]) snprintf(pr, sizeof pr, "%.110s", probes[U.probe].info);
+	else snprintf(pr, sizeof pr, "Probe on IN%02d: %s", SET.probe_port, touched ? "TOUCHING" : "free");
+	t[5] = pr;
+	for (int i = 0; i < 6; i++) gfx_text(fb, &font_14, x + 380, py + 10 + i * 21, i == 5 ? (SET.probe_port && !touched ? COL_DIM : COL_AMBER) : COL_DIM, t[i]);
 }
 
 void work_sk(sk_t sk[7])
@@ -68,9 +91,13 @@ static void set_cell(double v, int ctx) { WD.wcs[ctx / 10].off[ctx % 10] = v; wo
 void work_key(pkey_t k, bool sh)
 {
 	if (ui_pane() == 1) {
-		if (k == K_YP) U.probe = CLAMP(U.probe - 1, 0, (int)ARRAY_LEN(PROBES) - 1);
-		if (k == K_YM) U.probe = CLAMP(U.probe + 1, 0, (int)ARRAY_LEN(PROBES) - 1);
-		if (k == K_SEL || k == K_F6 || k == K_ENTER) act(C_PROBE, NULL, SRC_PANEL);
+		if (nprobes < 0) probes_scan();
+		if (k == K_YP) U.probe = CLAMP(U.probe - 1, 0, nprobes > 0 ? nprobes - 1 : 0);
+		if (k == K_YM) U.probe = CLAMP(U.probe + 1, 0, nprobes > 0 ? nprobes - 1 : 0);
+		if ((k == K_SEL || k == K_F6 || k == K_ENTER) && U.probe < nprobes) {
+			arg_t a = { .path = probes[U.probe].path };
+			if (act(C_PROBE, &a, SRC_PANEL)) ctl_toast(false, "%s armed - Start runs it, Reset cancels", probes[U.probe].name);
+		}
 		return;
 	}
 	if (k == K_YP) { U.wcs_row = CLAMP(U.wcs_row - 1, 0, NWCS - 1); return; }

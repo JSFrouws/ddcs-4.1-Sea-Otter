@@ -201,6 +201,8 @@ static double getvar(gc_t *g, int n)
 	if (n >= 5021 && n <= 5024) return g->pos[n - 5021] / unit(g, n - 5021);
 	if (n >= 5041 && n <= 5044) return (g->pos[n - 5041] - off(g, n - 5041)) / unit(g, n - 5041);
 	if (n == 5083) return g->tlo / inch(g);
+	if (n >= 5061 && n <= 5064) return g->probed ? (g->probe_at[n - 5061] - off(g, n - 5061)) / unit(g, n - 5061) : VACANT;
+	if (n == 5070) return g->probed ? g->probe_ok : VACANT;
 	if (n >= 5201 && n <= 5204) return 0;
 	if (n >= 5221 && n < 5221 + 20 * NWCS && (n - 5221) % 20 < NAXES) {
 		int w = (n - 5221) / 20, a = (n - 5221) % 20;
@@ -1166,7 +1168,7 @@ static void cc_drain_seek(gc_t *g)
 /* ---- one block ---- */
 
 enum { NM_NONE, NM_G4, NM_G10, NM_G27, NM_G28, NM_G29, NM_G30, NM_G52, NM_G92, NM_G921, NM_G922, NM_G923,
-	NM_G16, NM_G51, NM_G501, NM_G511, NM_G68 };
+	NM_G16, NM_G51, NM_G501, NM_G511, NM_G68, NM_PROBE };
 
 /* a G51 / G51.1 factor: plain (P1.5) below 10; Fanuc 0.001 units (P1500) from 1000; between: refused */
 static int scale_factor(gc_t *g, char L, double v, double *out)
@@ -1181,7 +1183,7 @@ static int scale_factor(gc_t *g, char L, double v, double *out)
 
 static int exec_block(gc_t *g, words_t *w, bool emit, bool *call65)
 {
-	int nonmodal = NM_NONE, newmotion = -1, newcycle = -1, tlc = -1, cc_new = 0;
+	int nonmodal = NM_NONE, newmotion = -1, newcycle = -1, tlc = -1, cc_new = 0, probe = 0, probe_g = 0;
 	bool g9 = false, g53 = false, g80 = false;
 	for (int i = 0; i < w->ng; i++) {
 		int c = w->g[i];
@@ -1215,7 +1217,12 @@ static int exec_block(gc_t *g, words_t *w, bool emit, bool *call65)
 		case 300: nonmodal = NM_G30; break;
 		case 281: case 301: warnf(g, "G%g ignored (G28/G30 go to the home position)", c / 10.0); break;
 		case 310: case 382: case 383: case 384: case 385:
-			return fail(g, "G%g probing not supported (no probe input)", c / 10.0);
+			if (!SET.probe_port) return fail(g, "G%g: no probe input set (Settings > Probe > Probe input)", c / 10.0);
+			nonmodal = NM_PROBE;
+			probe = c == 310 || c == 383 ? PROBE_TOUCH : c == 382 ? PROBE_TOUCH_ERR : c == 384 ? PROBE_LOSE_ERR : PROBE_LOSE;
+			probe_g = c;
+			break;
+		case 381: return fail(g, "G38.1 not supported (G38.2 - G38.5)");
 		case 320: case 330: case 331: return fail(g, "G%g threading not supported (no spindle encoder)", c / 10.0);
 		case 410: case 420: case 411: case 421:
 			if (SET.gc_cutcomp == 0)
@@ -1336,6 +1343,7 @@ static int exec_block(gc_t *g, words_t *w, bool emit, bool *call65)
 		if (nonmodal == NM_G10 && (int)w->v[W('L')] == 20) return fail(g, "G10 L20 with cutter comp on: G40 first");
 		if (g->cycle) return fail(g, "canned cycles with cutter comp on: G40 first");
 		if (g53) return fail(g, "G53 with cutter comp on: G40 first");
+		if (nonmodal == NM_PROBE) return fail(g, "probing with cutter comp on: G40 first");
 	}
 	if (nonmodal == NM_G16 || nonmodal == NM_G51 || nonmodal == NM_G501 || nonmodal == NM_G511 || nonmodal == NM_G68) {
 		/* transforms: the axis words in this block are centres (program coordinates; an
@@ -1382,6 +1390,22 @@ static int exec_block(gc_t *g, words_t *w, bool emit, bool *call65)
 	}
 
 	switch (nonmodal) {
+	case NM_PROBE: {                                         /* one feed move that stops at the touch */
+		if (!any_axis) return fail(g, "G%g needs an axis word (where to search)", probe_g / 10.0);
+		if (g53) return fail(g, "G%g with G53 not supported", probe_g / 10.0);
+		if (target(g, w, false, t) < 0) return -1;
+		double d = 0;
+		for (int a = 0; a < NAXES; a++) d += (t[a] - g->pos[a]) * (t[a] - g->pos[a]);
+		if (d < 1e-12) return fail(g, "G%g: the target is where it already is", probe_g / 10.0);
+		if (move_feed(g, w, sqrt(d)) < 0) return -1;
+		if (g->bfeed <= 0) return fail(g, "G%g without a feed (F)", probe_g / 10.0);
+		if (emit) { gc_op_t *o = push(g, OP_LINE); memcpy(o->end, t, sizeof o->end); o->probe = (int8_t)probe; }
+		memcpy(g->pos, t, sizeof g->pos);
+		memcpy(g->probe_at, t, sizeof g->probe_at);
+		g->probe_ok = probe == PROBE_TOUCH && probe_g == 383 ? 0 : probe == PROBE_LOSE ? 0 : 1;
+		g->probed = true;
+		return 0;
+	}
 	case NM_G10: {                                           /* G10 L2 / L20 Pn: work offsets; L1 / L10-L13: tools */
 		int l = (int)w->v[W('L')], p = (int)w->v[W('P')];
 		if (l == 2 || l == 20) {
@@ -1679,6 +1703,14 @@ int gc_next(gc_t *g, gc_op_t *op)
 }
 
 void (*gc_yield)(void);
+
+void gc_probe_done(gc_t *g, const double at[NAXES], bool touched)
+{
+	memcpy(g->pos, at, sizeof g->pos);
+	memcpy(g->probe_at, at, sizeof g->probe_at);
+	g->probe_ok = touched;
+	g->probed = true;
+}
 
 int gc_seek(gc_t *g, int line)
 {

@@ -1,3 +1,4 @@
+#include <math.h>
 #include <string.h>
 #include "fpga_sim.h"
 #include "../hal/fpga_regs.h"
@@ -25,6 +26,10 @@ void sim_reset_machine(void)
 	SIM.switch_side[AX_A] = 0;
 	SIM.switch_input[AX_X] = 2; SIM.switch_input[AX_Y] = 3; SIM.switch_input[AX_Z] = 4;
 	SIM.switch_nc = true;
+	/* a touch probe on IN05 (Settings > Probe > Probe input: IN05 to use it) and a block of
+	 * material to touch: X 100-300, Y 50-150, top at Z -50 (machine) */
+	SIM.probe_input = 5; SIM.box_on = true;
+	SIM.box_lo[0] = 100; SIM.box_hi[0] = 300; SIM.box_lo[1] = 50; SIM.box_hi[1] = 150; SIM.box_lo[2] = -100; SIM.box_hi[2] = -50;
 	SIM.wiring_rev[AX_X] = true;
 	SIM.pendant_axis = -1; SIM.pendant_mult = 1;
 	SIM.sel = 0x0F;
@@ -39,11 +44,26 @@ bool sim_switch_active(int a)
 
 double sim_pos_mm(int a) { return (double)SIM.pos[a] / SPM; }
 
+bool sim_probe_touching(void)
+{
+	if (SIM.probe_force) return true;
+	double p[3];
+	for (int a = 0; a < 3; a++) p[a] = (double)SIM.cnt[a] / SPM;
+	bool t = false;
+	if (SIM.box_on) {
+		t = true;
+		for (int a = 0; a < 3; a++) t &= p[a] >= SIM.box_lo[a] && p[a] <= SIM.box_hi[a];
+	}
+	if (SIM.bore_on && p[2] <= SIM.bore_top && hypot(p[0] - SIM.bore_x, p[1] - SIM.bore_y) >= SIM.bore_r) t = true;
+	return t;
+}
+
 /* electrical level of INn: 1 = open, 0 = closed to COM- */
 static uint32_t input_levels(void)
 {
 	uint32_t closed = SIM.extra_inputs_closed;
 	if (SIM.ext_estop) closed |= 1u << 0;                 /* IN01, NO button */
+	if (SIM.probe_input && sim_probe_touching() != SIM.probe_nc) closed |= 1u << (SIM.probe_input - 1);
 	for (int a = 0; a < NAXES; a++) {
 		int in = SIM.switch_input[a];
 		if (!in) continue;

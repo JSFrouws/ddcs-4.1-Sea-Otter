@@ -230,7 +230,7 @@ void test_fanuc(void)
 	CHECK(n > 3 && fabs(p[n - 1][0]) < 1e-9 && fabs(p[n - 1][1] - 5) < 1e-9);
 	CHECK(failed("G16\nG0 X5 Y0\nG3 X5 Y90 I-5 J0\n", "need R"));
 	CHECK(failed("G96 S200\n", "G96"));
-	CHECK(failed("G31 X10\n", "probing"));
+	CHECK(failed("G31 X10\n", "probe input"));   /* probe.port defaults to none */
 	CHECK(failed("G84 X0 Z-5 R1\n", "tapping"));
 	CHECK(failed("G87 X0 Z-5 R1\n", "orientation"));
 

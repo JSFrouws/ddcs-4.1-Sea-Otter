@@ -38,6 +38,11 @@ typedef struct {
 	bool pendant_held; int pendant_axis; int pendant_mult;
 	uint16_t wheel;
 	uint32_t extra_inputs_closed;   /* other INnn forced closed by tests (bit n-1) */
+	/* probe: touches a block of material (inside the box) or the wall of a bore (outside its
+	 * radius, below its top) - machine mm as the FPGA counters read (channel = axis) */
+	uint8_t probe_input; bool probe_nc, probe_force;
+	bool box_on; double box_lo[3], box_hi[3];
+	bool bore_on; double bore_x, bore_y, bore_r, bore_top;
 	bool no_watchdog;               /* tests: pretend the heartbeat is always fresh */
 	/* observed outputs */
 	uint8_t outputs; int pwm; bool beep;
@@ -70,6 +75,7 @@ void sim_step(uint32_t ms);           /* advance pulse generation */
 uint16_t sim_read(uint8_t addr);
 void sim_write(uint8_t addr, uint16_t v);
 bool sim_switch_active(int axis);
+bool sim_probe_touching(void);
 double sim_pos_mm(int axis);          /* 2000 steps/mm */
 
 #endif

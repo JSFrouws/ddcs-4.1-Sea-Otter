@@ -63,6 +63,12 @@ typedef struct {
 	int gc_tlo;                /* G43/G44: 0 ignored (Z touched off per tool), 1 the Tools table length */
 	int gc_cutcomp;            /* G41/G42: 0 refuse the program, 1 ignore (path already compensated in CAM), 2 compensate; default 0 */
 	bool gc_block_delete;      /* skip blocks that start with / */
+	/* probe (G31 / G38.x and the probe macros): input 0 = none - probing refuses until set */
+	int probe_port; bool probe_level_high;       /* level_high: active when open (NC probe) */
+	double probe_feed, probe_slow;               /* mm/min: search, second (slow) touch; 0 = one touch */
+	double probe_travel, probe_retract;          /* mm: furthest search, back-off between touches */
+	double probe_plate, probe_tip;               /* mm: touch plate thickness, probe tip (or tool) diameter */
+	double probe_clear, probe_depth;             /* mm: edge / corner macros: out beside the edge, down below the top */
 	int job_order;             /* several JOB parts: 0 one tool at a time (all parts per tool), 1 one part at a time */      /* back to the program after the change: % of rapid */
 } settings_t;
 

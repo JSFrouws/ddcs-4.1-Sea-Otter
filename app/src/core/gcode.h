@@ -8,6 +8,7 @@
  *   offsets    G54-G59, G52 (local shift), G92/G92.1/G92.2/G92.3, G10 L2/L20 (work offsets),
  *              G10 L1/L10/L12 (tool table), G43/G44 Hn/G49 (Settings > G-code), G20/G21,
  *              G41/G42 Dn / G40 cutter radius compensation in G17 (Settings > G-code)
+ *   probing    G31 (skip), G38.2 G38.3 G38.4 G38.5 - result in #5061-#5064, #5070 (Settings > Probe)
  *   cycles     G73 G76 G81 G82 G83 G85 G86 G89 with G98/G99, R Z Q P, K/L repeats, G80
  *   program    M0 M1 M2 M30 M60, M3 M4 M5, M6, M7 M8 M9 M10 M11, M98/M99 (O subprograms in
  *              the same file, P and L repeats), M97 (local, by N), N, O, %, ( ) ;, block
@@ -36,7 +37,12 @@ typedef struct {
 	int arc;             /* != 0: chord of arc #arc (lets the planner keep speed) */
 	double value;        /* S rpm, dwell s, tool number */
 	int ival;            /* spindle 0/3/4, coolant mask (1 flood, 2 mist, 4 aux), pause kind */
+	int8_t probe;        /* a probing move (OP_LINE): one of PROBE_* - it stops at the touch */
 } gc_op_t;
+
+/* G31 / G38.2 / G38.3: stop on contact; G38.4 / G38.5: stop when contact is lost.
+ * _ERR: reaching the end without it stops the program (G38.2, G38.4) */
+enum { PROBE_NONE, PROBE_TOUCH, PROBE_TOUCH_ERR, PROBE_LOSE, PROBE_LOSE_ERR };
 
 /* cutter compensation: an element of the path (programmed, or compensated on its way out) */
 typedef struct {
@@ -117,6 +123,10 @@ typedef struct {
 	double sc[NAXES], sc_c[NAXES];
 	int rot_a0, rot_a1; double rot_c0, rot_c1, rot_deg;
 	bool polar; double pol_r, pol_a;                   /* any G52 / G92 / tool length offset is non-zero (off() adds them) */
+	/* the last probing move: where it stopped (machine), and whether it touched (#5061-#5064,
+	 * #5070). Until the machine reports the real result (gc_probe_done) it is the target, as if
+	 * it touched (G31, G38.2, G38.4) or not (G38.3, G38.5) - so a preview takes the normal path */
+	double probe_at[NAXES]; double probe_ok; bool probed;
 	char cmt[64];                 /* the block's comment: the message of #3000 / #3006 */
 	char err[112]; int err_line;
 	char warn[200]; int warn_line, warn_more;
@@ -129,6 +139,9 @@ int gc_next(gc_t *g, gc_op_t *op);
  * modal state and position for a resume. With subprograms and loops this is the FIRST time
  * the program runs that line. Returns 0, or -1 on error. */
 int gc_seek(gc_t *g, int line);
+/* A probing move has finished (the feeder waits for it): the machine stopped at `at`
+ * (machine coordinates), touched or not. The program continues from there. */
+void gc_probe_done(gc_t *g, const double at[NAXES], bool touched);
 /* Long seeks call this every 1024 lines (main sets it: it streams the motion already
  * planned). A multi-part job seeks to its tool segment at every part switch - 59 000 lines,
  * 1.3 s on the controller - while the previous part's last moves are still running. */

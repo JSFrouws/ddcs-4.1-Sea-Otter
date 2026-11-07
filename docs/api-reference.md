@@ -161,6 +161,7 @@ Everything in one snapshot. Poll it (e.g. every 0.5–1 s).
 | `jobPart` | Multi-part job: the work offset the feeder is on (`"G55"`), empty otherwise |
 | `estimate` | `{"seconds":754,"remaining":true,"feed":120,"exact":true}`: the run time at the current feed override (`feed`, %), for every JOB part, from where the machine stands, rounded up. `remaining` true = the time left (running, on hold, tool change), false = the whole program. `exact` false = the first, model figure (×1.05 + 1 s on purpose), true = from the replay through the motion control (within ~0.5 % on the controller). **Sentinels, never times:** −1 = not known (no program, feed 0 %), −2 = still being worked out (a few seconds after a load); show them as "…" / "–", not as a negative duration. Tool changes by hand not included |
 | `inputs` | IN01–IN18 as read, bit 0 = IN01 (1 = high). What each one is: the I/O screen, or the settings |
+| `probe` | `{"input":"IN05","touching":false,"last":{"touched":true,"machine":{x,y,z},"work":{x,y,z}}}`: the probe input (`"-"` = none), whether it reads touched now, and the last probing move's result (`null` until one ran; `work` in the active offset) |
 | `pendant` | `{"raw":1023,"held":false,"axis":-1,"mult":1,"estop":true,"wheel":0}`: register 0x3D, dead-man, axis switch (−1 OFF), multiplier, E-stop, wheel counts since start. `raw` 0x3FF = every line high: pendant unplugged, loose cable or no power (it then reads as E-stop pressed) |
 | `drives` | `{"on":true,"enableOut":"OUT3","enableOn":"low"}`: drives on (not OFF), the drive-enable output and its level while on |
 | `outputs` | OUT1–OUT3 as written, bit 0 = OUT1 (1 = on = pulled to COM-) |
@@ -356,7 +357,7 @@ posted. 400 `need text` / `too_long`; 403 with `api.panel` off.
 
 | Method | Path | Body | Does |
 |---|---|---|---|
-| POST | `sim` | `{"held":true,"axis":0,"mult":10,"wheel":4,"pendantEstop":false,"estop":false,"limit":"X"}` (any subset) | Pendant, E-stops and limit switches of the simulated machine. On the real unit: 409 `not_simulated` |
+| POST | `sim` | `{"held":true,"axis":0,"mult":10,"wheel":4,"pendantEstop":false,"estop":false,"limit":"X","probe":true}` (any subset) | Pendant, E-stops, limit switches and probe of the simulated machine (its probe is on IN05 and touches a block X 100–300, Y 50–150, top Z −50 machine; `probe:true` forces it touched). On the real unit: 409 `not_simulated` |
 
 ---
 
@@ -392,6 +393,16 @@ only be changed on the panel. Answer: `{"ok":true,"changed":2}`.
 | `gcode.tool_length` | G-code | G43 / G44 tool length: `Ignore: Z is touched off per tool` / `Apply the Tools table length` |  | choice index 0 to 1 (default 0) | yes |
 | `gcode.cutter_comp` | G-code | G41 / G42 cutter compensation: `Refuse the program` / `Ignore: path already compensated (CAM wear mode)` / `Compensate: radius = Tools table diameter / 2` |  | choice index 0 to 2 (default 0: refuse until chosen) | yes |
 | `gcode.block_delete` | G-code | Block delete: skip lines that start with / |  | on/off (default off) | yes |
+| `probe.port` | Probe | Probe input |  | port: `"-"` (default: none - probing refuses) · `"IN01"` … `"IN18"` | yes |
+| `probe.level_high` | Probe | Probe active when open (NC probe) |  | on/off (default off: active when closed) | yes |
+| `probe.feed` | Probe | Search feed | mm/min | 1–2000 (100) | yes |
+| `probe.slow_feed` | Probe | Second touch feed (0 = one touch) | mm/min | 0–500 (25) | yes |
+| `probe.travel` | Probe | Furthest search distance | mm | 0.1–500 (25) | yes |
+| `probe.retract` | Probe | Back-off after a touch | mm | 0.1–50 (2) | yes |
+| `probe.plate` | Probe | Touch plate thickness | mm | 0–200 (0) | yes |
+| `probe.tip_dia` | Probe | Probe tip / tool diameter | mm | 0–50 (0) | yes |
+| `probe.clearance` | Probe | Edge and corner macros: out beside the edge | mm | 1–100 (10) | yes |
+| `probe.depth` | Probe | Edge and corner macros: down below the top | mm | 0.5–100 (5) | yes |
 | `pendant.on` | Pendant | MPG pendant fitted (optional) |  | on/off |  |
 | `pendant.quick_ms` | Pendant | Quick press = Enter, shorter than | ms | whole number, 100 to 1500 |  |
 | `pendant.wheel_div` | Pendant | Counts per wheel detent |  | whole number, 1 to 8 |  |

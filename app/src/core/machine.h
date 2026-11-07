@@ -60,6 +60,10 @@ typedef struct {
 	int tc_tool;
 	bool tc_confirm;                /* Start pressed once in M_TOOL: the return move is shown */
 	bool feed_wait;
+	/* probing (G31 / G38.x): the feeder also waits at a probing move until the motion has
+	 * stopped - at the touch, or at its end - and the program continues from where it is */
+	struct { int kind, line; bool seen, hit; double at[NAXES]; } probe;
+	struct { bool valid, hit; double at[NAXES]; } probe_last;   /* the last result (machine), for the screen / API */
 	double tc_off[NWCS][NAXES];     /* work offsets when the change began (Z touch-off = new tool length) */
 	char *tc_text; gc_t tc_gc;      /* the tool-change macro, expanded */
 	int resume_line, work_done;
@@ -112,7 +116,8 @@ const char *can(cmd_t c, const arg_t *a, src_t src);   /* NULL = allowed, else w
 bool act(cmd_t c, const arg_t *a, src_t src);
 bool ctl_busy(void);                                   /* RUN HOLD HOMING MOVE PROBING */
 void ctl_toast(bool bad, const char *fmt, ...);
-void ctl_run_start_assumed(void);                     /* run_start = what the load assumes */
+void ctl_run_start_assumed(void);
+bool ctl_probe_active(void);                           /* the probe input reads touched (false: none set) */                     /* run_start = what the load assumes */
 void ctl_run_start_at(int wcs, double out[NAXES]);    /* the program's start on part wcs (machine) */
 bool ctl_axis_range(int axis, double *lo, double *hi);   /* soft + bench limits in force; false = none */
 double ctl_trycut_z(void);                             /* TryCut: clearance level above the work plane */

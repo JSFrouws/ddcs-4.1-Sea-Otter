@@ -26,6 +26,7 @@ static const char *in_function(int n, bool high, bool *assigned, bool *active)
 		if (!SET.home_combined && SET.ax[a].home_port == n) { snprintf(b, sizeof b, "%c home", AXIS_CH[a]); *active = high == axis_home_level_high(a); return b; }
 	}
 	if (SET.estop_port == n) { *active = high == SET.estop_level_high; return "E-stop"; }
+	if (SET.probe_port == n) { *active = high == SET.probe_level_high; return "Probe"; }
 	for (int a = 0; a < NAXES; a++)
 		if (SET.ax[a].alarm_port == n) { snprintf(b, sizeof b, "%c drive alarm", AXIS_CH[a]); *active = !high; return b; }
 	*assigned = false; *active = false;

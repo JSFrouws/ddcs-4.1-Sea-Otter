@@ -9,7 +9,7 @@ workdata_t WD;
 
 const char *const SETTING_GROUPS[] = {
 	"Display", "Jog & touch-off", "Pendant", "API", "Axes", "Homing & limits",
-	"Spindle & outputs", "Tool change", "Macros", "G-code", "I/O & diagnostics", NULL
+	"Spindle & outputs", "Tool change", "Macros", "Probe", "G-code", "I/O & diagnostics", NULL
 };
 const char *const HOME_ORDERS[] = { "Z X Y A", "Z X Y", "Z Y X A", "X Y Z A", NULL };
 static const char *const DECS[] = { "0.0", "0.00", "0.000", NULL };
@@ -123,6 +123,16 @@ const setting_desc_t SETTINGS[] = {
 	{ "macro.tc_x", "Tool change", "Tool change X (machine)", "mm", ST_DBL, O(tc[0]), -9999, 9999, DEC_POS, 0, 1, 0 },
 	{ "macro.tc_y", "Tool change", "Tool change Y (machine)", "mm", ST_DBL, O(tc[1]), -9999, 9999, DEC_POS, 0, 1, 0 },
 	{ "macro.tc_z", "Tool change", "Tool change Z (machine)", "mm", ST_DBL, O(tc[2]), -9999, 9999, DEC_POS, 0, 1, 0 },
+	{ "probe.port", "Probe", "Probe input", "", ST_PORT, O(probe_port), 0, 18, 0, IN_PORTS, 1, 0 },
+	{ "probe.level_high", "Probe", "Probe active when open (NC probe)", "", ST_BOOL, O(probe_level_high), 0, 1, 0, 0, 1, 0 },
+	{ "probe.feed", "Probe", "Search feed", "mm/min", ST_DBL, O(probe_feed), 1, 2000, 0, 0, 1, 0 },
+	{ "probe.slow_feed", "Probe", "Second touch feed (0 = one touch)", "mm/min", ST_DBL, O(probe_slow), 0, 500, 0, 0, 1, 0 },
+	{ "probe.travel", "Probe", "Furthest search distance", "mm", ST_DBL, O(probe_travel), 0.1, 500, DEC_POS, 0, 1, 0 },
+	{ "probe.retract", "Probe", "Back-off after a touch", "mm", ST_DBL, O(probe_retract), 0.1, 50, DEC_POS, 0, 1, 0 },
+	{ "probe.plate", "Probe", "Touch plate thickness", "mm", ST_DBL, O(probe_plate), 0, 200, DEC_POS, 0, 1, 0 },
+	{ "probe.tip_dia", "Probe", "Probe tip / tool diameter", "mm", ST_DBL, O(probe_tip), 0, 50, DEC_TOOL, 0, 1, 0 },
+	{ "probe.clearance", "Probe", "Edge and corner macros: out beside the edge", "mm", ST_DBL, O(probe_clear), 1, 100, DEC_POS, 0, 1, 0 },
+	{ "probe.depth", "Probe", "Edge and corner macros: down below the top", "mm", ST_DBL, O(probe_depth), 0.5, 100, DEC_POS, 0, 1, 0 },
 	{ "gcode.dwell_p", "G-code", "G4 P / drilling cycle P in", "", ST_ENUM, O(gc_dwell_ms), 0, 1, 0, DWELLS, 1, 0 },
 	{ "gcode.tool_length", "G-code", "G43 / G44 tool length", "", ST_ENUM, O(gc_tlo), 0, 1, 0, TLOS, 1, 0 },
 	{ "gcode.cutter_comp", "G-code", "G41 / G42 cutter compensation", "", ST_ENUM, O(gc_cutcomp), 0, 2, 0, CUTCOMPS, 1, 0 },
@@ -169,6 +179,11 @@ void settings_defaults(settings_t *s)
 	 * G41/G42 + D on a path that is already offset, and compensating by the full table radius
 	 * would then cut a tool radius wrong without a warning */
 	s->gc_cutcomp = 0;
+	/* probe: no input until one is chosen; a slow, short, two-touch search (the input is read
+	 * every 10 ms and the FPGA has ~30 ms queued, so the feed sets accuracy and overtravel) */
+	s->probe_port = 0; s->probe_level_high = false;
+	s->probe_feed = 100; s->probe_slow = 25; s->probe_travel = 25; s->probe_retract = 2;
+	s->probe_plate = 0; s->probe_tip = 0; s->probe_clear = 10; s->probe_depth = 5;
 	s->tc_mode = 0; s->tc_where = 0; s->tc_return_pct = 50;   /* user 2026-10-22: by hand, back at half rapid */
 	s->graceful_stop = true;   /* user 2026-10-18: brake at max deceleration, never lose steps */
 	s->queue_ms = 50;   /* 2026-11-01: the FPGA's block queue, decoded and driven (docs/block-mode.md) */

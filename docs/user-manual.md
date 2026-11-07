@@ -129,7 +129,7 @@ Every other key works as usual, F2 Pause and F3 Reset included.
 2. **Shift + the axis key towards the part** sets that axis: with an edge Ø set (Jog setup,
    or Tools › F3) it accounts for the radius (X+ edge → X = −Ø/2). Press the same key again
    to set 0 instead.
-3. Z: touch the top, **Shift + Z−** → Z = 0.
+3. Z: touch the top, **Shift + Z−** → Z = 0. With a probe or touch plate: § 3.3a.
 4. Check with **Goto 0** (Jog F2): Z up to safe height, then XY to 0. A blue banner shows it
    while it moves. **F2 Pause** holds it and **F1 Start** continues it, from any screen.
    **F3 Reset** ends it. **Shift + F2** on Jog is *Safe Z*: Z up only.
@@ -141,6 +141,42 @@ Every other key works as usual, F2 Pause and F3 Reset included.
    switches to **one part at a time**: each part is finished with all its tools before the next
    one starts (a tool change per tool per part, but every part is done early). The colouring
    in the view and the resume part (Modify) follow the chosen order.
+
+### 3.3a Zero with a probe or touch plate
+Any touch probe or touch plate that switches an input works: a plate with a clip on the
+tool, a 3D probe, or a tool setter. Set it up once in *Settings › Probe*:
+- **Probe input**: the input it is wired to (`-` by default: until then G31 / G38 programs
+  do not load and the probe routines refuse). The I/O screen (Settings, **F6**) shows the
+  input change when you touch the probe.
+- **Probe active when open**: off for a plate or a normally-open probe (active when the
+  contact closes); on for a normally-closed probe (a broken wire then reads as touched).
+- **Search feed** (100 mm/min) and **Second touch feed** (25 mm/min): the routines search,
+  back off by **Back-off** and touch again slowly. **Touch plate thickness**, **Probe tip
+  diameter**, and for edges and corners **out beside the edge** (10 mm) and **down below the
+  top** (5 mm).
+
+**Running a routine:** **Work** page, **F6 Probe** (or **Alt + Modify** on the Run page), **Y±**
+pick, **Select**. The routine is armed like a macro (§ 5): **F1 Start** runs it, **F2** holds,
+**F3 Reset** stops. It sets the **active** work offset (G54–G59) and comes back to where it
+started.
+
+| Routine | Start | Sets |
+|---|---|---|
+| Probe Z - touch plate | tool above the plate (within *Furthest search*) | Z0 = the surface the plate lies on (plate top = plate thickness) |
+| Probe X - left / right edge, Probe Y - front / back edge | **above** the work, within *out beside the edge* of that edge | that axis: 0 = the edge (half the tip added) |
+| Probe corner - front left / front right / back left / back right | above the work, near that corner | X and Y: 0 = the outside corner |
+| Probe bore centre | inside the hole, below its top | X and Y: 0 = the centre of the hole |
+
+Edges and corners go out beside the edge, down, and search back in. If the probe touches on
+the way down (started too far from the edge), the routine stops with a message and changes
+nothing. A search that finds nothing within its distance stops too.
+
+**Accuracy:** the input is read every 10 ms, and the position is the motor counter at that
+moment, so the result is within *feed × 10 ms*: 0.017 mm at 100 mm/min, 0.004 mm at the 25
+mm/min second touch. The probe runs on past the touch by about *feed × 40 ms* (0.07 mm at
+100 mm/min) while it brakes, so the probe or plate must give way that much: keep the
+search feed slow. The routines are ordinary macro files (`macro-probe-*.nc`); copy one into
+your macros folder to change it, or write your own with G38.2 and `#5061`–`#5063` (§ 10).
 
 ### 3.4 Check, then run
 **F5 TryCut** on Run cycles what Start will do:
@@ -376,7 +412,7 @@ would leave the soft or bench limits is refused at Start, like a program.
 
 | Folder | What |
 |---|---|
-| `macro-*.nc` in the app folder (`/ddcsv4`) | the package's set; installed and updated with the USB package. The package brings: Safe Z, Go to work zero, Park, Tool change position, Spindle warm-up, Zero all |
+| `macro-*.nc` in the app folder (`/ddcsv4`) | the package's set; installed and updated with the USB package. The package brings: Safe Z, Go to work zero, Park, Tool change position, Spindle warm-up, Zero all, and the probe routines (§ 3.3a) |
 | **`macros`** folder on the **CNCDISK** network share (`/local/macros`) | **your own**: copy `.nc` files there from a PC, no USB stick or restart needed (F4 Rescan on the Macros page) |
 
 **Writing one:** plain G-code, with optional header comments on the first lines, and
@@ -425,7 +461,7 @@ the pendant alone can do everything.
 
 Useful ones: *Display › Default toolpath view* (2D / ISO / G-code view) ·
 *G-code* (§ 10: G4 P in seconds or ms, G43 tool length, G41/G42, block delete) ·
-*Jog & touch-off › Safe Z* · *Homing & limits › Controlled stop* ·
+*Jog & touch-off › Safe Z* · *Homing & limits › Controlled stop* · *Probe* (§ 3.3a) ·
 *API* (below) · *Pendant › Reverse wheel direction* ·
 *Tool change* (§ 3.7: by hand / macro / ignore, where, return speed).
 
@@ -490,10 +526,9 @@ The controller serves a browser panel and the API on port 8080
 (§ 6). A remote start, once allowed, counts down on the panel first, and Reset cancels it.
 
 ## 9. Known limits (2026-11-07)
-- Not yet tested with a probe (probing is not configured).
+- Probing (§ 3.3a) is tested in the simulator only, not yet with a real probe on the machine.
 - Loading a very large file (64 000 lines) takes ~4 s, and the panel freezes for that time.
-- Not supported (the program is refused): tapping (G84/G74), probing (G31/G38),
-  threading. See § 10.
+- Not supported (the program is refused): tapping (G84/G74), threading. See § 10.
 - The position readout shows G54–G59 coordinates; a G92 / G52 shift made by a running
   program is not added to it.
 
@@ -534,6 +569,22 @@ says why. An unknown G code refuses; an unknown M code warns.
 | G5 P…, G5.1 Q…, G8 P…, G187 | high-precision / smoothing modes: warn |
 | G60, G61.1, G62, G63 | warn |
 | G40, G49, G67, G80, G97 | cancel codes: accepted |
+
+**Probing** (*Settings › Probe*; with no probe input set these refuse the program)
+
+| Code | Here |
+|---|---|
+| G38.2 X Y Z F | feed towards the point until the probe touches; no touch by the end stops the program |
+| G38.3 | the same, but no touch is not an error (`#5070` = 0) |
+| G38.4 / G38.5 | feed until the probe stops touching (error / no error when it never does) |
+| G31 X Y Z F | Fanuc skip: like G38.3 |
+| `#5061`–`#5064` | where it touched (work coordinates of the active offset), `#5070` = 1 touched, 0 not |
+
+The machine stops at the touch, and the program continues from where it stopped: the next
+line plans only once the result is known. Touching already at the start (or, for G38.4/.5,
+not touching) stops the program. Refused with cutter compensation on, and with G53.
+Simulate and TryCut do not probe: the move runs to its end as if it touched there. A resume
+past a probing line assumes the same.
 
 **Coordinate transforms** (applied to every programmed point and arc centre, in work
 coordinates, in this order: mirror, scale, rotation; drilling cycles follow them in X/Y)
@@ -616,6 +667,7 @@ hole, shifted by X/Y each time in G91. K0 stores the data only. G80 cancels.
 | `WHILE [cond] DO1` … `END1` | DO1–DO3, nested |
 | `G65 P9010 A1 B2 X3` | macro call with arguments (A→#1, B→#2, X→#24 …, its own locals), `L` repeats |
 | `#5001`–`#5004`, `#5021`–`#5024`, `#5041`–`#5044` | position: block end (work), machine, work |
+| `#5061`–`#5064`, `#5070` | the last probing move: where it touched (work), touched 1 / 0 |
 | `#5221`… (G54 X), `#5241`… (G55) … | work offsets: read, and write like G10 L2 |
 | `#4001`–`#4120` | modal state (G group codes, F, S, T, N, O) |
 | `#2001`–`#2012` | tool lengths |
@@ -630,6 +682,6 @@ as an endless loop and stop it.
 
 **Refused** (would cut wrong or be unsafe if ignored): G41/G42 when set to refuse (or a
 corner the tool cannot reach, see above),
-G12/G13 circle pockets, G31/G38.x probing, G32/G33 threading, G54.1 / G59.1–G59.3 (only
+G12/G13 circle pockets, G38.1, G32/G33 threading, G54.1 / G59.1–G59.3 (only
 G54–G59 exist), G66, G74/G84 tapping (no spindle synchronised to the feed: a tap would break),
 G87/G88, G96 constant surface speed, G5 spline, G7/G7.1, LinuxCNC o-word subroutines.

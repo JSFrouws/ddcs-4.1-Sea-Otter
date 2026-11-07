@@ -21,6 +21,7 @@ static bool level_active(int port, bool active_high)
 /* the home switch (homing's callback) and the limit switch: one input unless home.separate_inputs */
 static bool switch_active(int axis) { return level_active(axis_home_port(axis), axis_home_level_high(axis)); }
 static bool limit_active(int axis) { return level_active(SET.ax[axis].limit_port, axis_level_high(axis)); }
+bool ctl_probe_active(void) { return level_active(SET.probe_port, SET.probe_level_high); }
 
 /* the level gate under every block (motion.c emit_block): E-stop and drives off stop everything, a
  * tripped switch its own direction. Edges alone missed a move that never reached the switch
@@ -379,8 +380,8 @@ static void feed_tc_macro(void)
 	while (motion_space(&C.mo) > 8 && motion_wants_more(&C.mo) && budget-- > 0) {
 		int r = gc_next(&C.tc_gc, &op);
 		if (r < 0) {
-			ctl_toast(true, "Tool-change macro line %d: %s", C.tc_gc.err_line + 1, C.tc_gc.err);
 			act(C_STOP, NULL, SRC_MACHINE);
+			ctl_toast(true, "Tool-change macro line %d: %s", C.tc_gc.err_line + 1, C.tc_gc.err);
 			return;
 		}
 		if (r == 0 || op.kind == OP_END) {
@@ -411,8 +412,8 @@ static void feed_program(void)
 	while (C.feeding && !C.feed_wait && motion_space(&C.mo) > 4 && motion_wants_more(&C.mo) && budget-- > 0) {
 		int r = gc_next(&C.gc, &op);
 		if (r < 0) {
+			act(C_STOP, NULL, SRC_MACHINE);                /* first: its own "Stopped at line" toast must not hide the error */
 			ctl_toast(true, "Line %d: %s", C.gc.err_line + 1, C.gc.err);
-			act(C_STOP, NULL, SRC_MACHINE);
 			return;
 		}
 		if (r == 0 || op.kind == OP_END) { next_part_or_end(); continue; }
@@ -426,8 +427,76 @@ static void feed_program(void)
 			if (motion_push(&C.mo, &op)) C.feed_wait = true;   /* wait: dealt with when the motion gets there */
 			return;
 		}
+		if (op.kind == OP_LINE && op.probe) {
+			/* probing: nothing after it may be planned before the result is known - the next
+			 * lines read it (#5061...) and continue from where the probe stopped */
+			if (motion_push(&C.mo, &op)) {
+				C.probe.kind = op.probe; C.probe.line = op.line; C.probe.seen = C.probe.hit = false;
+				C.feed_wait = true;
+			}
+			return;
+		}
 		motion_push(&C.mo, &op);
 	}
+}
+
+/* While the probing move runs: the touch (or its loss) stops it, and the position is the
+ * FPGA counter at that moment - latched fresh, not the commanded position, which runs the
+ * queue (30 ms while probing) ahead. The input is read once a tick (10 ms): the result is
+ * within feed x 10 ms of the touch, plus the input's own filter. */
+static void probe_watch(void)
+{
+	if (!C.probe.kind || C.probe.hit || (C.m != M_RUN && C.m != M_HOLD)) return;
+	const motion_t *m = &C.mo;
+	if (!(m->active && m->op.kind == OP_LINE && m->op.probe)) return;
+	if (m->dry || C.run_mode == ARM_TRYCUT) return;     /* nothing real to touch: it runs to its end */
+	bool on = ctl_probe_active();
+	bool touch = C.probe.kind == PROBE_TOUCH || C.probe.kind == PROBE_TOUCH_ERR;
+	bool want = touch ? on : !on;
+	if (!C.probe.seen) {
+		C.probe.seen = true;
+		if (want) {                                      /* touched (or free) before it moved */
+			int line = C.probe.line;
+			act(C_STOP, NULL, SRC_MACHINE);
+			ctl_toast(true, touch ? "Line %d: the probe is already touching at the start of the probing move - stopped"
+				: "Line %d: the probe is not touching at the start of G38.4 / G38.5 - stopped", line + 1);
+			return;
+		}
+	}
+	if (!want) return;
+	if (!m->dry) {
+		int32_t cnt[NAXES];
+		fpga_heartbeat(&C.fp);                           /* each heartbeat write latches the counters */
+		fpga_positions(&C.fp, cnt);
+		for (int a = 0; a < NAXES; a++) C.probe.at[a] = cnt[a] / SET.ax[a].steps_per_mm;
+	} else memcpy(C.probe.at, m->pos, sizeof C.probe.at);
+	C.probe.hit = true;
+	motion_stop(&C.mo, false);                           /* brakes; what is queued (<= 30 ms) still plays */
+}
+
+/* the probing move has stopped and everything has played: the program goes on from here */
+static void probe_finish(void)
+{
+	int kind = C.probe.kind, line = C.probe.line;
+	bool hit = C.probe.hit;
+	C.probe.kind = 0;
+	C.feed_wait = false;
+	if (C.mo.dry || C.run_mode == ARM_TRYCUT) return;  /* simulated: as the program was read (touched at the end) */
+	double at[NAXES];
+	memcpy(at, hit ? C.probe.at : C.mo.pos, sizeof at);
+	gc_probe_done(&C.gc, at, hit);
+	memcpy(C.gc.pos, C.mo.pos, sizeof C.gc.pos);        /* the next move starts where it really is */
+	C.probe_last.valid = true; C.probe_last.hit = hit;
+	memcpy(C.probe_last.at, at, sizeof at);
+	if (!hit && (kind == PROBE_TOUCH_ERR || kind == PROBE_LOSE_ERR)) {
+		act(C_STOP, NULL, SRC_MACHINE);
+		ctl_toast(true, kind == PROBE_TOUCH_ERR ? "Line %d: G38.2 - no contact within the move: stopped" : "Line %d: G38.4 - contact not lost within the move: stopped", line + 1);
+		return;
+	}
+	int w = ctl_prog_wcs();
+	const double *o = WD.wcs[w].off;
+	if (hit) ctl_toast(false, "Probe: %s at X%.3f Y%.3f Z%.3f (G%d)", kind <= PROBE_TOUCH_ERR ? "touched" : "released",
+		at[AX_X] - o[AX_X], at[AX_Y] - o[AX_Y], at[AX_Z] - o[AX_Z], 54 + w);
 }
 
 static void motion_events(void)
@@ -496,6 +565,7 @@ static void inputs(void)
 		}
 		C.lim_active[a] = on;
 	}
+	probe_watch();
 }
 
 static void outputs(void)
@@ -578,6 +648,7 @@ void ctl_tick(double dt)
 		C.mo.runaway = 0;
 	}
 	motion_events();
+	if (C.probe.kind && C.m == M_RUN && motion_idle(&C.mo) && C.mo.ev == MEV_NONE) probe_finish();
 	if (C.m == M_MOVE && motion_idle(&C.mo)) act(C_DONE, NULL, SRC_MACHINE);
 	if (C.m == M_RUN && C.tc_state == TC_GOING && motion_idle(&C.mo) && C.mo.ev == MEV_NONE) {
 		C.tc_state = TC_NONE;
