@@ -290,7 +290,9 @@ static void begin_brake(motion_t *m)
 		v = fmax(v, fabs(m->jv[a]));
 		A = fmin(A, SET.ax[a].accel); J = fmin(J, SET.ax[a].jerk);
 	}
-	if (!m->stopping) m->stop_left = v / A + A / J + 0.2;
+	if (SET.jog_jerk > 0) J = fmin(J, SET.jog_jerk);          /* a jog brakes on the jog jerk (follow) */
+	/* the acceleration may first have to ramp down from +A: two jerk ramps */
+	if (!m->stopping) m->stop_left = v / A + 2 * A / J + 0.3;
 	m->stopping = true;
 }
 
@@ -622,6 +624,13 @@ static void run_simple(motion_t *m, double dt)
 	 * soft/bench limit the speed is capped by the stopping distance, so the axis comes to
 	 * rest exactly on the limit. */
 	bool any = false;
+	/* braking to a stop (Reset, a limit, a probe touch): no jog key or wheel click may drive it
+	 * on - the wheel kept adding distance while the owner turned it, the stop never ended and
+	 * timed out into a cut-dead stop (local-78, B1). What comes in meanwhile is dropped. */
+	if (m->stopping) {
+		memset(m->jog, 0, sizeof m->jog);
+		memset(m->nudge, 0, sizeof m->nudge); memset(m->nudge_in, 0, sizeof m->nudge_in);
+	}
 	for (int a = 0; a < NAXES; a++) {
 		double vcap = fmin(SET.ax[a].max_speed, SUSTAIN_SPS / SET.ax[a].steps_per_mm);
 		int s = 0; double dist = 0;

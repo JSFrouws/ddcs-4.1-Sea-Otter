@@ -69,6 +69,7 @@ typedef struct {
 	struct { bool valid, hit; double at[NAXES]; } probe_last;   /* the last result (machine), for the screen / API */
 	char probe_note[64];            /* this run's last probe result, shown with "Finished" (owner: it was gone at once) */
 	bool probe_was;                 /* the probe input last tick (a touch while jogging stops the jog) */
+	struct { int axis, dir; } probe_block;   /* the wheel: blocked that way after a touch, until dead-man/axis changes (axis -1: none) */
 	uint64_t probe_chg_ms;          /* when the probe input last changed (a bouncing contact settles first) */
 	double tc_off[NWCS][NAXES];     /* work offsets when the change began (Z touch-off = new tool length) */
 	char *tc_text; gc_t tc_gc;      /* the tool-change macro, expanded */

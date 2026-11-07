@@ -206,7 +206,8 @@ static void side_strip(fb_t *fb)
 		side_label(fb, 453, "MODE", "+ Repeat", "add a step", 0);
 		return;
 	}
-	if (running && U.screen != SCR_RUN) side_label(fb, 453, "MODE", "→ RUN", "program running", 0);   /* MODE returns to the program from any screen */
+	if (U.pagesel) side_label(fb, 453, "MODE", "→ Moves", "custom moves", 0);   /* Page R open: Mode opens Custom moves */
+	else if (running && U.screen != SCR_RUN) side_label(fb, 453, "MODE", "→ RUN", "program running", 0);   /* MODE returns to the program from any screen */
 	else side_label(fb, 453, "MODE", U.screen == SCR_JOG ? "→ RUN" : lock ? "JOG locked" : "→ JOG", U.screen == SCR_JOG ? "auto" : "manual", lock || U.ed.on ? 2 : 0);
 }
 

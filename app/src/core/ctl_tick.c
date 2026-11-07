@@ -184,6 +184,7 @@ void ctl_init(bus_t *bus, bool sim, const char *cfg_path, const char *wd_path)
 {
 	memset(&C, 0, sizeof C);
 	C.sim = sim; C.cfg_path = cfg_path; C.wd_path = wd_path;
+	C.probe_block.axis = -1;
 	settings_defaults(&SET);
 	settings_load(cfg_path);
 	workdata_defaults(&WD);
@@ -282,7 +283,7 @@ static void start_part(int s, int n)
 	double st[NAXES];
 	if (C.prog.incremental) ctl_run_start_at(n, st); else memcpy(st, p, sizeof st);
 	gc_begin(&C.gc, C.prog.text, C.prog.len, st);
-	C.gc.force_wcs = n; C.gc.apply_g10 = C.run_mode != ARM_SIM;
+	C.gc.force_wcs = n; C.gc.apply_g10 = C.run_mode == ARM_RUN;
 	int line = seg_first_line(s) + (s > 0 && !new_tool ? 1 : 0);
 	if (line > 0) {
 		gc_seek(&C.gc, line);
@@ -526,6 +527,7 @@ static void probe_finish(void)
  * bouncing as it lifts off never stops the jog that moves it away. */
 static void probe_jog_guard(void)
 {
+	if (C.probe_block.axis >= 0 && (!C.pend.held || C.pend.axis != C.probe_block.axis)) C.probe_block.axis = -1;
 	if (!SET.probe_port) return;
 	bool on = ctl_probe_active();
 	uint64_t now = now_ms();
@@ -533,9 +535,12 @@ static void probe_jog_guard(void)
 	bool settled = now - C.probe_chg_ms >= PROBE_SETTLE_MS;
 	C.probe_was = on; C.probe_chg_ms = now;
 	if (!on || !settled || C.mo.dry || motion_idle(&C.mo)) return;
+	int wa = -1;                                         /* a wheel move: the axis it drives */
+	for (int a = 0; a < NAXES; a++) if (fabs(C.mo.nudge[a]) > 1e-9 || (fabs(C.mo.jv[a]) > 1e-12 && !C.mo.jog[a])) wa = a;
 	if (C.m == M_MOVE) act(C_STOP, NULL, SRC_MACHINE);
 	else if (C.m == M_IDLE || C.m == M_TOOL) motion_stop(&C.mo, false);
 	else return;
+	if (wa >= 0 && C.pend.held && C.pend.axis == wa) { C.probe_block.axis = wa; C.probe_block.dir = C.mo.last_dir[wa]; }
 	ctl_toast(true, "Probe touched - jog stopped");
 }
 

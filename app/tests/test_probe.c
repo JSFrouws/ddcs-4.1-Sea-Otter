@@ -118,6 +118,56 @@ void test_probe(void)
 		motion_jog_cont(&C.mo, AX_Z, 0);
 		fx_until_idle(10000);
 	}
+	/* local-78 B1 + R1: turning the wheel on through the touch. The stop brakes within its
+	 * ramp (never "cut dead"), clicks during the braking are dropped, and that axis/direction
+	 * stays blocked for the wheel until the dead-man is released; the other way is free */
+	{
+		go(200, 100, -48);
+		SIM.pendant_held = true; SIM.pendant_axis = AX_Z; SIM.pendant_mult = 100;
+		fx_run(30);
+		bool homed = C.homed;
+		int stopped_at = -1;
+		for (int i = 0; i < 400; i++) {
+			arg_t j = { .axis = AX_Z, .dir = -1, .kind = 1, .dist = 0.15 };
+			act(C_JOG, &j, SRC_PANEL);
+			fx_run(10);
+			if (stopped_at < 0 && strstr(C.msg, "jog stopped")) stopped_at = i;
+		}
+		fx_until_idle(5000);
+		printf("  wheel onto the block: stopped at Z %.3f, wheel blocked: %s\n", C.mo.pos[AX_Z], C.probe_block.axis == AX_Z ? "yes" : "no");
+		CHECK(stopped_at >= 0 && !strstr(C.msg, "cut dead") && C.homed == homed);
+		CHECK(C.mo.pos[AX_Z] > -53 && C.mo.pos[AX_Z] < -49.9);
+		CHECK(C.probe_block.axis == AX_Z && C.probe_block.dir == -1);
+		{ arg_t j = { .axis = AX_Z, .dir = -1, .kind = 1, .dist = 0.1 }; CHECK(!act(C_JOG, &j, SRC_PANEL)); }
+		{ arg_t j = { .axis = AX_Z, .dir = 1, .kind = 1, .dist = 1 }; CHECK(act(C_JOG, &j, SRC_PANEL)); }
+		fx_until_idle(5000);
+		SIM.pendant_held = false; fx_run(30);
+		CHECK(C.probe_block.axis == -1);                     /* dead-man released: free again */
+		SIM.pendant_axis = -1;
+	}
+	/* local-78 B2: a step jog in X running into the probe stops too */
+	{
+		go(95, 100, -55);
+		arg_t j = { .axis = AX_X, .dir = 1, .dist = 10 };
+		CHECK(act(C_JOG, &j, SRC_PANEL));
+		fx_until_idle(10000);
+		printf("  X step jog into the block side (X 100): stopped at X %.3f\n", C.mo.pos[AX_X]);
+		CHECK(strstr(C.msg, "jog stopped") != NULL && C.mo.pos[AX_X] > 99.9 && C.mo.pos[AX_X] < 103);
+		go(95, 100, -40);
+	}
+	/* TryCut assumes the probe result: a routine's G10 must not write a real offset */
+	{
+		go(20, 20, -40);
+		WD.wcs[0].off[AX_Z] = -45;                       /* TryCut holds Z above work zero: keep it in the sim's travel */
+		double z0 = WD.wcs[0].off[AX_Z];
+		load_text("G21 G91 G38.2 Z-15 F100\nG10 L20 P1 Z0\nG90\nM30\n");
+		C.armed = ARM_TRYCUT;
+		act(C_START, NULL, SRC_PANEL);
+		fx_until_idle(600000);
+		CHECK_NEAR(WD.wcs[0].off[AX_Z], z0, 0);
+		CHECK(C.m == M_IDLE);
+		C.armed = ARM_RUN; WD.wcs[0].off[AX_Z] = 0;
+	}
 	/* a bounce just before a probing move is not "already touching": it settles first */
 	{
 		go(20, 20, -40);

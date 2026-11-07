@@ -168,6 +168,9 @@ const char *can(cmd_t c, const arg_t *a, src_t src)
 		}
 		break;
 	case C_JOG: {
+		/* the wheel after a probe touch: that axis, that way, stays blocked until the dead-man
+		 * is released or the axis switch moves (owner, local-78). Keys may move again. */
+		if (a->kind == 1 && a->axis == C.probe_block.axis && a->dir == C.probe_block.dir) return "Probe touched - jog stopped";
 		int ld = a->axis >= 0 && a->axis < NAXES ? C.lim_dir[a->axis] : 0;
 		if ((ld == 1 || ld == -1) && a->dir == ld) {
 			snprintf(why, sizeof why, "%c%c blocked by its limit switch - %c%c and the other axes are free",
@@ -342,7 +345,7 @@ static void start_program(src_t src)
 {
 	C.run_from = C.resume_line > 0 ? C.resume_line : 0;   /* the view shows what was skipped */
 	gc_begin(&C.gc, C.prog.text, C.prog.len, C.mo.pos);
-	C.gc.apply_g10 = C.armed != ARM_SIM;
+	C.gc.apply_g10 = C.armed == ARM_RUN;              /* TryCut: Z fixed, probing assumed - nothing it measures is real */
 	C.run_mode = C.armed;
 	int jobs = ctl_job_parts(), keep = ctl_resume_part();
 	if (C.prog.multi_wcs && WD.wcs[0].job + WD.wcs[1].job + WD.wcs[2].job + WD.wcs[3].job + WD.wcs[4].job + WD.wcs[5].job > 0)
