@@ -12,6 +12,9 @@
 
 extern const char *UI_SRC_DIRS[3];
 
+#define DX4(d) ((d) == CM_XP ? 1 : (d) == CM_XM ? -1 : 0)
+#define DY4(d) ((d) == CM_YP ? 1 : (d) == CM_YM ? -1 : 0)
+
 static cm_prog_t P;
 static bool loaded;
 static int sel;                                   /* the selected step (index) */
@@ -234,6 +237,8 @@ static void dialog_key(pkey_t k)
 /* ---- keys ---- */
 static const int KEY_KIND[] = { [K_SEL] = CM_LINE, [K_TAB] = CM_TOOL, [K_MOD] = CM_ANGLE, [K_SHIFT] = CM_ARC, [K_CANCEL] = CM_DRILL, [K_MODE] = CM_REPEAT };
 
+bool custom_own_keys(void) { return !ctl_busy() && !U.ed.on; }
+
 /* the screen takes Tab, Shift and Mode (the step buttons) while nothing runs */
 bool custom_owns(pkey_t k)
 {
@@ -314,17 +319,32 @@ void custom_sk(sk_t sk[7])
 }
 
 /* ---- drawing ---- */
+/* the four arrow keys each have a colour (owner, local-86: "different colour arrows ... for
+ * the direction"): in the button pictures, the top view's key and the dialog */
+static const uint16_t DIRC[4] = { RGB(0xff, 0x5d, 0x5d), RGB(0x4c, 0xe0, 0x6a), RGB(0xd8, 0x78, 0xff), RGB(0xff, 0xd8, 0x40) };   /* X+ red, Y+ green, X- violet, Y- yellow */
+
+static void arrow(fb_t *fb, int x, int y, int d, int len, int w)
+{
+	int dx = (int)DX4(d), dy = -(int)DY4(d);
+	int ex = x + dx * len, ey = y + dy * len, hx = ex - dx * 7, hy = ey - dy * 7;
+	gfx_line(fb, x, y, hx, hy, DIRC[d], w);
+	gfx_tri(fb, ex, ey, hx - dy * 5, hy + dx * 5, hx + dy * 5, hy - dx * 5, DIRC[d]);
+}
+
 static void icon(fb_t *fb, int kind, int cx, int cy, uint16_t c)
 {
 	switch (kind) {
-	case CM_ARC:                                         /* a quarter arc with its arrow head */
+	case CM_ARC:                                         /* starts X+ (red), turns to Y+ (green) */
 		for (int i = 0; i < 12; i++) {
 			double a0 = M_PI * i / 24, a1 = M_PI * (i + 1) / 24;
-			gfx_line(fb, cx - 12 + (int)(16 * sin(a0)), cy + 8 - (int)(16 * (1 - cos(a0))), cx - 12 + (int)(16 * sin(a1)), cy + 8 - (int)(16 * (1 - cos(a1))), c, 2);
+			gfx_line(fb, cx - 12 + (int)(16 * sin(a0)), cy + 8 - (int)(16 * (1 - cos(a0))), cx - 12 + (int)(16 * sin(a1)), cy + 8 - (int)(16 * (1 - cos(a1))), i < 6 ? DIRC[CM_XP] : DIRC[CM_YP], 2);
 		}
-		gfx_tri(fb, cx + 4, cy - 12, cx, cy - 6, cx + 8, cy - 6, c);
+		gfx_tri(fb, cx + 4, cy - 12, cx, cy - 6, cx + 8, cy - 6, DIRC[CM_YP]);
 		break;
-	case CM_LINE: gfx_line(fb, cx - 14, cy, cx + 10, cy, c, 2); gfx_tri(fb, cx + 15, cy, cx + 8, cy - 5, cx + 8, cy + 5, c); break;
+	case CM_LINE:                                        /* any of the four arrow keys */
+		for (int d = 0; d < 4; d++) arrow(fb, cx, cy, d, 15, 2);
+		gfx_disc(fb, cx, cy, 2, c);
+		break;
 	case CM_ANGLE: gfx_line(fb, cx - 12, cy + 10, cx + 9, cy - 7, c, 2); gfx_tri(fb, cx + 13, cy - 11, cx + 3, cy - 9, cx + 10, cy - 2, c); gfx_line(fb, cx - 12, cy + 10, cx + 12, cy + 10, COL_DIM2, 1); break;
 	case CM_REPEAT:                                      /* a staircase down */
 		gfx_line(fb, cx - 14, cy - 10, cx - 6, cy - 10, c, 2); gfx_line(fb, cx - 6, cy - 10, cx - 6, cy - 3, c, 2);
@@ -442,24 +462,33 @@ void custom_render(fb_t *fb)
 		gfx_text_fit(fb, &font_14, lx + 10, y, lw - 20, c, b);
 		if (i == CM_FIXED - 1) gfx_fill(fb, lx + 8, y + 21, lw - 16, 1, COL_EDGE2);   /* under the fixed three */
 	}
-	/* the six buttons, in the rows of the keys beside the screen (owner, local-78): each row
-	 * centred on its side hint (Tab 166, Shift 309, Mode 453), the Tab / Shift / Mode button
-	 * next to it, Select / Modify / Cancel beside that */
-	int bx = lx + lw + 8, bw = (CONTENT_W - bx - 8 - 6) / 2, bh = 104;
+	/* the six buttons, one per key beside the screen and in the same places (owner,
+	 * local-78 / local-86): the rows level with the keys (166, 309, 453), Tab / Shift / Mode
+	 * in the column next to the screen, Select / Modify / Cancel to the right of them, out
+	 * to the edge; the standard side hints are not drawn here (ui_frame.c) */
+	bool own = custom_own_keys();
+	int bx = lx + lw + 8, right = own ? SCR_W - 6 : CONTENT_W - 8, bw = (right - bx - 6) / 2, bh = 104;
+	if (own) gfx_clip(fb, 0, BODY_Y + ui_banner_h(), SCR_W, SCR_H - SK_H);
 	static const int ROW_Y[3] = { 166, 309, 453 };
 	static const struct { pkey_t k; int kind; const char *label, *key; } B[6] = {
-		{ K_SEL, CM_LINE, "Line", "Select" }, { K_TAB, CM_TOOL, "Tool change", "Tab" },
-		{ K_MOD, CM_ANGLE, "Angled line", "Modify" }, { K_SHIFT, CM_ARC, "Arc", "Shift" },
-		{ K_CANCEL, CM_DRILL, "Drill", "Cancel" }, { K_MODE, CM_REPEAT, "Repeat", "Mode" } };
+		{ K_TAB, CM_TOOL, "Tool change", "Tab" }, { K_SEL, CM_LINE, "Line", "Select" },
+		{ K_SHIFT, CM_ARC, "Arc", "Shift" }, { K_MOD, CM_ANGLE, "Angled line", "Modify" },
+		{ K_MODE, CM_REPEAT, "Repeat", "Mode" }, { K_CANCEL, CM_DRILL, "Drill", "Cancel" } };
 	for (int i = 0; i < 6; i++) {
 		int qx = bx + (i % 2) * (bw + 6), qy = ROW_Y[i / 2] - bh / 2;
 		gfx_panel(fb, qx, qy, bw, bh, false);
-		icon(fb, B[i].kind, qx + bw / 2, qy + 32, COL_CYAN);
-		gfx_text_c(fb, &font_14, qx + bw / 2, qy + 52, COL_TXT, B[i].label);
-		gfx_text_c(fb, &font_12, qx + bw / 2, qy + 72, COL_DIM2, B[i].key);
+		icon(fb, B[i].kind, qx + bw / 2, qy + 32, own ? COL_CYAN : COL_DIM2);
+		gfx_text_c(fb, &font_14, qx + bw / 2, qy + 56, own ? COL_TXT : COL_DIM2, B[i].label);
+		gfx_text_c(fb, &font_12, qx + bw / 2, qy + 76, own ? COL_CYAN : COL_DIM2, B[i].key);
 	}
-	gfx_text_fit(fb, &font_12, bx, top + 2, CONTENT_W - bx - 8, COL_DIM, "A key adds that step after");
-	gfx_text_fit(fb, &font_12, bx, top + 18, CONTENT_W - bx - 8, COL_DIM, "the selected one.");
+	gfx_text_fit(fb, &font_12, bx, top + 2, right - bx, COL_DIM, "A key adds that step after the selected one.");
+	{                                                   /* the arrow keys' colours, as on the buttons */
+		const char *t = "Its direction: the arrow keys";
+		gfx_text(fb, &font_12, bx, top + 18, COL_DIM, t);
+		int kx = bx + gfx_text_w(&font_12, t) + 10;
+		for (int d = 0; d < 4; d++) { gfx_text(fb, &font_12, kx, top + 18, DIRC[d], CM_DIRS[d]); kx += gfx_text_w(&font_12, CM_DIRS[d]) + 8; }
+	}
+	gfx_clip(fb, 0, BODY_Y + ui_banner_h(), CONTENT_W, SCR_H - SK_H);
 	if (!D.on) return;
 	/* the dialog */
 	row_t r[12];
@@ -477,7 +506,7 @@ void custom_render(fb_t *fb)
 		char v[96];
 		uint16_t c = COL_TXT;
 		switch (r[i].type) {
-		case R_DIR: dir_text(v, sizeof v); if (D.capture) c = COL_GREEN; break;
+		case R_DIR: dir_text(v, sizeof v); c = D.capture ? COL_TXT : DIRC[D.s.dir & 3]; break;
 		case R_NUM: snprintf(v, sizeof v, "%.*f %s", r[i].dec, *r[i].v, r[i].unit); break;
 		case R_INT:
 			if (D.s.kind == CM_TOOL && *r[i].iv >= 1 && *r[i].iv <= NTOOLS && WD.tool[*r[i].iv - 1].dia > 0) snprintf(v, sizeof v, "T%d  Ø%g", *r[i].iv, WD.tool[*r[i].iv - 1].dia);

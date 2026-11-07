@@ -102,6 +102,7 @@ void macros_render(fb_t *fb); void macros_key(pkey_t k, bool sh); void macros_sk
 void io_render(fb_t *fb);    void io_key(pkey_t k, bool sh);    void io_sk(sk_t sk[7]);
 void custom_render(fb_t *fb); void custom_key(pkey_t k, bool sh); void custom_sk(sk_t sk[7]);
 bool custom_owns(pkey_t k);  /* Custom moves takes Tab / Shift / Mode (its step keys) */
+bool custom_own_keys(void);  /* its six step buttons take the side keys (no standard hints) */
 void run_goto_list(fb_t *fb);
 bool ui_edit_modal(void);                           /* an edit dialog is up: the pendant never jogs */
 int ui_pend_axis(void);

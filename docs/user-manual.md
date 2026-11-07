@@ -462,7 +462,10 @@ For a quick job without a G-code program: facing a side, a slot, an outline, a f
 coordinates (the mill is the red dot, the start a ring, the selected step amber), and under
 it the side view: Z along the path, with the stock top (Z0) and the safe Z, so the passes
 down show as a staircase. Middle: the steps. Right: the six keys beside the screen, which on
-this screen **add a step after the selected one** (so a step can go in between).
+this screen **add a step after the selected one** (so a step can go in between). Each key has
+one button, in the same place as the key: Tab, Shift and Mode next to the screen, Select,
+Modify and Cancel beside them (the usual side hints are not shown here). The arrow keys have
+a colour in the pictures and the dialog: X+ red, Y+ green, X- violet, Y- yellow.
 
 **Z0 is taken to be the top of the stock**: touch Z off on the stock top before running.
 
