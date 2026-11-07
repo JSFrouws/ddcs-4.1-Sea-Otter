@@ -106,15 +106,18 @@ Every other key works as usual, F2 Pause and F3 Reset included.
    1/100–1/50 turn, **0.05–0.1 mm on a 5 mm screw**. Home again for precision work.
 
 ### 3.2 Load a program
-1. **Page R** → Files. **F3** switches Local / USB. **Y±** picks a file. Only `.nc`,
-   `.ngc`, `.tap`, `.gcode` and `.txt` are listed; **F5 All files** shows everything.
+1. **Page R** → Files. **F3** switches Local / USB. **Y±** picks a file. Folders are listed
+   first (cyan), then the programs: **Select** opens a folder, **Cancel** (or the `..` line)
+   goes back up. Only `.nc`, `.ngc`, `.tap`, `.gcode` and `.txt` files are listed; **F5 All
+   files** shows everything.
 2. **F1 Load** (or Select). The whole file is checked first. The dialect is Fanuc-style
    (most LinuxCNC and Grbl programs read the same), with subprograms, macro variables and
    loops. Codes that change nothing on this machine are **accepted with a warning**
    (amber, on the Files page and in the load message). Only codes that would cut something
    different if ignored, or are unsafe, **refuse the load**: the message gives the line and
    the reason. The full list is in **§ 10 Supported G-code**. A file that does not load leaves
-   the program loaded before it (and its resume point) as it was.
+   the program loaded before it (and its resume point) as it was, and you stay on the Files
+   page; only a program that loads (warnings or not) switches to the Run page.
    A program written in G91 (incremental) moves relative to where it starts: Start after a
    stop, resume-from-line and every part of a multi-part job rebuild it from that start
    (on each part relative to its zero). Before it has run, that is work zero at safe Z,

@@ -10,6 +10,7 @@
 #include "net/api_message.h"
 
 static fb_t fb;
+extern const char *UI_SRC_DIRS[3];
 
 static void snap(const char *name)
 {
@@ -463,6 +464,39 @@ void test_ui(void)
 		char big[800]; memset(big, 'x', sizeof big); memcpy(big, "{\"text\":\"", 9); memcpy(big + sizeof big - 3, "\"}", 3);
 		CHECK(api_message("POST", big, o, sizeof o) == 400 && HMSG.acked);   /* too long: refused, the old record stays */
 		CHECK(api_message("DELETE", NULL, o, sizeof o) == 200 && HMSG.id == 0);
+	}
+
+	/* Files: folders on top, then programs; into a folder and back; only a program that loads
+	 * goes to the Run page (user 2026-11-07) */
+	{
+		mkdir("fsrc", 0755); mkdir("fsrc/parts", 0755); mkdir("fsrc/parts/old", 0755); mkdir("fsrc/Archive", 0755);
+		FILE *f;
+		f = fopen("fsrc/b.nc", "w"); fputs("G21 G90\nG0 X1\nM30\n", f); fclose(f);
+		f = fopen("fsrc/a.nc", "w"); fputs("G21 G90\nG0 X2\nM30\n", f); fclose(f);
+		f = fopen("fsrc/readme", "w"); fputs("not g-code\n", f); fclose(f);
+		f = fopen("fsrc/parts/bad.nc", "w"); fputs("G21\nG84 X1 Z-1 R1\n", f); fclose(f);
+		f = fopen("fsrc/parts/good.nc", "w"); fputs("G21 G90\nG0 X3\nG5.1 Q1\nM30\n", f); fclose(f);   /* loads with a warning */
+		const char *was = UI_SRC_DIRS[0];
+		UI_SRC_DIRS[0] = "fsrc";
+		U.src = 0; U.files_sub[0] = 0; U.files_all = false; U.files_idx = 0;
+		ui_goto(SCR_FILES);
+		CHECK(U.nfiles == 4 && U.fdir[0] && !strcmp(U.files[0], "Archive") && U.fdir[1] && !strcmp(U.files[1], "parts")
+			&& !U.fdir[2] && !strcmp(U.files[2], "a.nc") && !strcmp(U.files[3], "b.nc"));   /* "readme" only with F5 */
+		U.files_idx = 1; ui_key(K_SEL);                  /* into parts */
+		CHECK(!strcmp(U.files_sub, "parts") && U.screen == SCR_FILES);
+		CHECK(U.nfiles == 4 && !strcmp(U.files[0], "..") && !strcmp(U.files[1], "old") && !strcmp(U.files[2], "bad.nc"));
+		snap("31_files_folder");
+		U.files_idx = 2; ui_key(K_SEL);                  /* a refused program: stays here, the reason shown */
+		CHECK(U.screen == SCR_FILES && !C.load_ok && strstr(C.msg, "Load failed"));
+		U.files_idx = 3; ui_key(K_SEL);                  /* loads (with a warning): to the Run page */
+		CHECK(U.screen == SCR_RUN && C.load_ok && !strcmp(C.prog.name, "good.nc") && C.prog.warn[0]);
+		ui_goto(SCR_FILES);
+		CHECK(!strcmp(U.files_sub, "parts"));            /* still in the folder it loaded from */
+		U.files_idx = 1; ui_key(K_SEL); CHECK(!strcmp(U.files_sub, "parts/old") && U.nfiles == 1);
+		ui_key(K_CANCEL); CHECK(!strcmp(U.files_sub, "parts") && U.files_idx == 1);   /* back, on the folder it came from */
+		U.files_idx = 0; ui_key(K_SEL); CHECK(U.files_sub[0] == 0 && U.files_idx == 1);   /* ".." */
+		ui_key(K_CANCEL); CHECK(U.files_sub[0] == 0);     /* at the root Cancel does nothing here */
+		U.files_sub[0] = 0; UI_SRC_DIRS[0] = was; ui_scan_files();
 	}
 	free(fb.px);
 }

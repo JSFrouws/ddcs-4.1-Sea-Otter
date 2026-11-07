@@ -1,6 +1,7 @@
 #include <math.h>
 #include <stdio.h>
 #include <string.h>
+#include <sys/stat.h>
 #include <strings.h>
 #include "ui.h"
 #include "../perf.h"
@@ -56,19 +57,45 @@ static int has_ext(const char *n)
 	return e && (!strcasecmp(e, ".nc") || !strcasecmp(e, ".ngc") || !strcasecmp(e, ".tap") || !strcasecmp(e, ".gcode") || !strcasecmp(e, ".txt"));
 }
 
+void ui_files_path(char *out, size_t n, const char *name)
+{
+	snprintf(out, n, "%s%s%.200s%s%.159s", UI_SRC_DIRS[U.src], U.files_sub[0] ? "/" : "", U.files_sub, name && name[0] ? "/" : "", name ? name : "");
+}
+
+/* folders (any) and files (G-code extensions, or all with F5); hidden ones never */
 static void add_file(const char *name, void *ctx)
 {
 	(void)ctx;
-	if (U.nfiles < MAXFILES && name[0] != '.' && (U.files_all || has_ext(name))) snprintf(U.files[U.nfiles++], sizeof U.files[0], "%.159s", name);
+	if (U.nfiles >= MAXFILES || name[0] == '.') return;
+	char p[420];
+	ui_files_path(p, sizeof p, name);
+	struct stat st;
+	bool dir = stat(p, &st) == 0 && S_ISDIR(st.st_mode);
+	if (!dir && !U.files_all && !has_ext(name)) return;
+	U.fdir[U.nfiles] = dir;
+	snprintf(U.files[U.nfiles++], sizeof U.files[0], "%.159s", name);
+}
+
+/* folders first, then files, each by name; ".." first inside a sub-folder (user 2026-11-07:
+ * "show the folders on top and the .nc programs below, navigate into them and back") */
+static bool before(int a, int b)
+{
+	if (U.fdir[a] != U.fdir[b]) return U.fdir[a];
+	return strcasecmp(U.files[a], U.files[b]) < 0;
 }
 
 void ui_scan_files(void)
 {
 	U.nfiles = 0;
-	dir_list(UI_SRC_DIRS[U.src], add_file, NULL);
-	for (int i = 1; i < U.nfiles; i++)                  /* sort by name */
-		for (int j = i; j > 0 && strcasecmp(U.files[j - 1], U.files[j]) > 0; j--) {
+	if (U.files_sub[0]) { snprintf(U.files[0], sizeof U.files[0], ".."); U.fdir[0] = true; U.nfiles = 1; }
+	int from = U.nfiles;
+	char d[420];
+	ui_files_path(d, sizeof d, NULL);
+	if (dir_list(d, add_file, NULL) < 0 && U.files_sub[0]) { U.files_sub[0] = 0; ui_scan_files(); return; }   /* the folder went away (USB out) */
+	for (int i = from + 1; i < U.nfiles; i++)
+		for (int j = i; j > from && before(j, j - 1); j--) {
 			char t[160]; memcpy(t, U.files[j], sizeof t); memcpy(U.files[j], U.files[j - 1], sizeof t); memcpy(U.files[j - 1], t, sizeof t);
+			bool b = U.fdir[j]; U.fdir[j] = U.fdir[j - 1]; U.fdir[j - 1] = b;
 		}
 	if (U.files_idx >= U.nfiles) U.files_idx = 0;
 }

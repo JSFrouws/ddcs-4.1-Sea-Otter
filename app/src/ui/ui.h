@@ -17,7 +17,7 @@ pkey_t key_by_name(const char *s);
 
 typedef enum { SCR_RUN, SCR_JOG, SCR_FILES, SCR_WORK, SCR_TOOLS, SCR_SETTINGS, SCR_MACROS, SCR_IO, SCR__N } scr_t;
 
-#define MAXFILES 64
+#define MAXFILES 256
 typedef struct {
 	scr_t screen, last_screen;
 	int pane[SCR__N];
@@ -37,6 +37,8 @@ typedef struct {
 	int macro, prog_line, files_idx, src, wcs_row, wcs_col, probe, tool_row, tool_col, grp, item, jog_field, step;
 	struct { bool iso, saver, auto_saver; int throttle; double yaw, pitch, zoom, panx, pany; } view;
 	char files[MAXFILES][160]; int nfiles;
+	bool fdir[MAXFILES];                 /* Files: that entry is a folder (folders first, ".." on top in a sub-folder) */
+	char files_sub[200];                 /* Files: the folder shown, under the source's root ("" = the root) */
 	bool files_all;                      /* Files F5: every file, not only the G-code extensions (user 2026-11-02) */
 	/* pendant */
 	bool held; uint64_t held_t; int held_counts, wheel_rem;
@@ -86,6 +88,7 @@ void ui_editor_render(fb_t *fb);
 void ui_view_render(fb_t *fb, int x, int y, int w, int h, bool mini);
 bool ui_view_key(pkey_t k);
 void ui_scan_files(void);
+void ui_files_path(char *out, size_t n, const char *name);   /* source root / folder / name */
 
 /* per screen */
 void run_render(fb_t *fb);  void run_key(pkey_t k, bool sh);  void run_sk(sk_t sk[7]);
