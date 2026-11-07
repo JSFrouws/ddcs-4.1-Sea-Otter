@@ -457,44 +457,77 @@ G53 G0 Z{macro.park_z}
 positions, warm-up speed and time); your own macros can use them too.
 
 ## 5a. Custom moves
-For a quick job without a G-code program: facing a side, a slot, a simple outline.
+For a quick job without a G-code program: facing a side, a slot, an outline, a few holes.
 **Page R**, then **Mode** opens *Custom moves*. Left: the top view of the path in work
-coordinates (the mill is the red dot, the start a ring, the selected step amber). Middle: the
-steps. Right: the six keys beside the screen, which on this screen **add a step after the
-selected one** (so a step can go in between):
+coordinates (the mill is the red dot, the start a ring, the selected step amber), and under
+it the side view: Z along the path, with the stock top (Z0) and the safe Z, so the passes
+down show as a staircase. Middle: the steps. Right: the six keys beside the screen, which on
+this screen **add a step after the selected one** (so a step can go in between).
+
+**Z0 is taken to be the top of the stock**: touch Z off on the stock top before running.
+
+The first three steps are always there. They can be edited but not deleted or moved:
+
+| Step | What | Default |
+|---|---|---|
+| 1 Start | the safe position: X Y (or *the current position*), the safe Z (every move in the air is made at this height), feed, spindle speed (0 = leave off) | X0 Y0 Z5 |
+| 2 Tool | the tool, changed as *Settings › Tool change* says (by hand, macro, or ignore). Tool compensation uses its diameter from the Tools table | T1 |
+| 3 First cut | the Z of the first pass, and the ramp angle going down to it (90 = straight down) | Z-1, 5° |
+
+The keys add:
 
 | Key | Adds | Asks for |
 |---|---|---|
 | Select | Line | direction (an arrow key), length, rapid |
 | Modify | Angled line | an angle (from X+, counter-clockwise) and a length, **or** an end point relative to here, **or** an absolute end point (work coordinates); rapid |
-| Tab / Shift | Arc right / left | direction: an arrow key for where it starts going, then an arrow at right angles for the side it turns to; radius, arc angle, and a Z change (0 = flat, else a helix) |
-| Cancel | Ramp in | the zig-zag direction (an arrow key), depth, zig-zag width, max angle: it goes down by the depth zig-zagging along that width, never steeper than the angle, and ends where it began |
-| Mode | Repeat | the first step to repeat (its number; it keeps pointing at that step when steps are added or removed before it), how many more times, and the Z per pass. A closed shape goes straight down at its start for the next pass; an open one (facing passes) goes up to safe Z, back to the start and down |
+| Shift | Arc | direction: an arrow key for where it starts going, then an arrow at right angles for the side it turns to; radius, arc angle |
+| Cancel | Drill | here or at X Y; bottom Z, peck (0 = in one go), retract Z between pecks, feed. G83 (G81 without pecks), from the safe Z and back to it. A drill has its own depth; a repeat doesn't step it down |
+| Tab | Tool change | the tool for the steps after it (drill with T2, then mill with T1). Tool compensation then uses this tool's diameter |
+| Mode | Repeat | the first step to repeat (its number; it keeps pointing at that step when steps are added or removed before it), the step down per pass, the final Z, the ramp angle, and for an open path *lift and return*. The row shows it in one line, e.g. "Steps 4-7: to Z-6 in 1 mm passes, ramp 5° along path" |
 
-Step 0 is the start: X Y Z (or *Take the current position*), feed, spindle speed (0 = leave
-off) and the tool for compensation. Every step continues from where the one before it
-ended. **Y±** picks a step, **Enter / F2** edits it, **F3** deletes it (a repeat of it goes
-too), **F5** twice clears all steps. In the dialog: **Y±** row, **Enter** edits a number or
-toggles, **F1 OK**, **Cancel** discards.
+A rapid line goes up to the safe Z, across, and the next cut goes down again. Every step
+continues from where the one before it ended. **Y±** picks a step, **Enter / F2** edits it,
+**F3** deletes it (a repeat of it goes too), **F5** twice clears steps 4 and on. In the
+dialog: **Y±** row, **Enter** edits a number or toggles, **F1 OK**, **Cancel** discards.
+
+**Going down.** Only the first cut (step 3) and Repeat set the depth. The tool rapids to just
+above what is already cut (0.5 mm above Z0 the first time), then goes down along the shape at
+the ramp angle, never steeper:
+- A **closed** shape (it ends where it began) ramps along its own contour, also around arcs,
+  more than once round if the ramp is longer than the shape. A repeat goes straight on into
+  the next pass, without lifting. After the last pass there is one more full round at the
+  final depth, which takes away what is left of the ramp.
+- An **open** path ramps forward and back over its first part, ending at its start at the new
+  depth, and then runs the whole path. A repeat runs the passes back and forth (pass 2
+  backwards, pass 3 forwards, ...) without lifting. With *lift and return* it goes up to the
+  safe Z after each pass, back to the start and down again, so it always cuts in the same
+  direction. Back and forth needs repeated steps without rapids.
+- At 90° it goes straight down (G1 Z) instead.
+- Repeat's passes go dZ deeper each time and the last one lands exactly on the final Z (Z-1 to
+  Z-3.5 in 1 mm passes: -2, -3, -3.5). The steps after a repeat start at the first cut again.
+- A drill or a tool change can't be inside the repeated steps.
 
 **F4 Tool comp**: off, left or right of the path (seen in the direction of travel), by half the
-start's tool diameter from the Tools table. The steps themselves are offset; no G41/G42 is
-used, so *Settings › G-code › G41/G42* doesn't matter here. The preview shows the tool centre.
-- A **closed** shape (it ends where it began) is offset all the way round. Lines move sideways
-  and arcs get a radius that is larger or smaller by the tool radius. Where two moves meet,
-  they are lengthened or shortened so the corners meet: a 20 × 20 square cut on the outside
-  with a 6 mm tool runs as a 26 × 26 square, and its start point itself is never touched.
-  An outside corner too sharp for that (a spike) is rounded around its tip instead.
-- An **open** path is shifted sideways by the radius, its start and end included.
-- The moves between cuts follow the offset: going to the start, plunges, ramps and the
-  returns of a repeat all end on the offset start of the cut after them.
+diameter of the tool in use (step 2, or the last tool change). The steps themselves are offset;
+no G41/G42 is used, so *Settings › G-code › G41/G42* doesn't matter here. The preview shows the
+tool centre.
+- A **closed** shape is offset all the way round. Lines move sideways and arcs get a radius
+  that is larger or smaller by the tool radius. Where two moves meet, they are lengthened or
+  shortened so the corners meet: a 20 × 20 square cut on the outside with a 6 mm tool runs as a
+  26 × 26 square, and its start point itself is never touched. An outside corner too sharp for
+  that (a spike) is rounded around its tip instead. The ramps follow the offset path.
+- An **open** path is shifted sideways by the radius, its start and end included; its backward
+  passes stay on the same side.
+- The moves between cuts follow the offset: going to the start and going down end on the
+  offset start of the cut after them.
 - Refused, with the step named: an arc on the inside smaller than the tool radius, an inside
   corner or a move too short for the tool, a tool without a diameter.
 
 **F1 Run** checks the steps and arms them on the Run page like a macro: **Start** runs them,
 **Reset** cancels, and the loaded program is back afterwards. **F6 Save .nc** writes them as
 `custom-moves.nc` in Local (Files), to keep or edit as G-code. The steps themselves are kept
-over a restart.
+over a restart (a list from before this layout is converted: its start becomes the first
+three steps, a ramp in is dropped, a repeat's count becomes its final Z).
 
 ## 6. Settings
 **Page R** → Settings. Left: groups, right: values. Quick press / Modify / Enter starts

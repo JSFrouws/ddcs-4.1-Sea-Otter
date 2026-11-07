@@ -201,8 +201,8 @@ static void side_strip(fb_t *fb)
 	side_label(fb, 309, "SHIFT", s1, s2, U.shift ? 1 : 0);
 	bool running = C.m == M_RUN || C.m == M_HOLD || C.m == M_TOOL;
 	if (U.screen == SCR_CUSTOM && !ctl_busy() && !U.ed.on) {   /* there the keys add steps */
-		side_label(fb, 166, "TAB", "+ Arc right", "add a step", 0);
-		side_label(fb, 309, "SHIFT", "+ Arc left", "add a step", 0);
+		side_label(fb, 166, "TAB", "+ Tool change", "add a step", 0);
+		side_label(fb, 309, "SHIFT", "+ Arc", "add a step", 0);
 		side_label(fb, 453, "MODE", "+ Repeat", "add a step", 0);
 		return;
 	}
