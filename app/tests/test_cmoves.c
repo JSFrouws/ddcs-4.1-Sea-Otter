@@ -76,6 +76,19 @@ static void base(cm_prog_t *P, double x, double y, int tool, double z1, double r
 
 static void add(cm_prog_t *P, cm_step_t s) { cm_insert(P, P->n, &s); }
 
+/* the device tests' lists and the G-code they must give (build/<name>.moves, .nc) */
+static void keep(const char *name, const cm_prog_t *P)
+{
+	static char g[200000];
+	char p[96], err[160];
+	snprintf(p, sizeof p, "%s.moves", name);
+	cm_save(P, p);
+	int n = cm_gcode(P, g, sizeof g, NULL, err, sizeof err);
+	snprintf(p, sizeof p, "%s.nc", name);
+	FILE *f = fopen(p, "w");
+	if (f) { if (n > 0) fwrite(g, 1, (size_t)n, f); fclose(f); }
+}
+
 static cm_step_t line(cm_prog_t *P, int dir, double len) { cm_step_t s = cm_new(P, CM_LINE); s.dir = (int8_t)dir; s.len = len; return s; }
 
 static cm_step_t rep(cm_prog_t *P, int from, double dz, double fin, double ramp)
@@ -157,6 +170,7 @@ void test_cmoves(void)
 	CHECK(count(buf, "G1 X-3.0000 Y-3.0000 Z-4.0000") == 2);   /* the last pass and the flat round end at the start */
 	CHECK(count(buf, "G1 X23.0000 Y23.0000 Z-4.0000") == 2);
 	/* the same at 90 deg: straight down at the corner, no extra round */
+	keep("ho1_square", &P);
 	P.s[2].ramp = 90; P.s[7].ramp = 90;
 	n = cm_gcode(&P, buf, sizeof buf, NULL, err, sizeof err);
 	CHECK(n > 0 && strstr(buf, "G1 X-3.0000 Y-3.0000 Z-1.0000\nG1 Z-2.0000\nG1 X23.0000 Y-3.0000 Z-2.0000") != NULL);
@@ -187,6 +201,7 @@ void test_cmoves(void)
 	CHECK(strstr(buf, "G1 X0.0000 Y0.0000 Z-2.0000\n") && strstr(buf, "G1 X0.0000 Y100.0000 Z-3.0000\n"));   /* back at -2, forward at -3 */
 	CHECK_NEAR(e[1], 100, 1e-6);
 	/* lift and return: always forward */
+	keep("ho2_open_line", &P);
 	P.s[4].lift = true;
 	n = cm_gcode(&P, buf, sizeof buf, NULL, err, sizeof err);
 	CHECK(n > 0 && run_gc(buf, n, e, &zmin, &slope) == 0 && fabs(zmin + 3) < 1e-9);
@@ -204,6 +219,7 @@ void test_cmoves(void)
 	CHECK(n > 0 && strstr(buf, "G0 X10.0000 Y10.0000\nG98 G83 X10.0000 Y10.0000 Z-6.0000 R1.0000 Q2.0000 F100\nG80\nF600\n") != NULL);
 	CHECK(run_gc(buf, n, e, &zmin, NULL) == 0 && fabs(zmin + 6) < 1e-9 && fabs(e[2] - 5) < 1e-9);
 	{ char d[100]; cm_describe(&P, 3, d, sizeof d); CHECK(!strcmp(d, "Drill at X10 Y10 to Z-6, peck 2")); }
+	keep("ho3_drill", &P);
 	P.s[3].peck = 0;
 	n = cm_gcode(&P, buf, sizeof buf, NULL, err, sizeof err);
 	CHECK(n > 0 && strstr(buf, "G98 G81 X10.0000 Y10.0000 Z-6.0000 R1.0000 F100\n"));
@@ -223,6 +239,7 @@ void test_cmoves(void)
 	CHECK(strstr(buf, "T2 M6\nG0 X-3.0000 Y0.0000\nG0 Z0.5000\nG1 Z-1.0000\nG1 X-3.0000 Y30.0000 Z-1.0000") != NULL);
 	CHECK(strstr(buf, "T3 M6") < strstr(buf, "G81") && strstr(buf, "G81") < strstr(buf, "T2 M6"));
 	CHECK(run_gc(buf, n, e, &zmin, NULL) == 0);
+	keep("ho4_toolchange", &P);
 	P.s[0].rpm = 9000;                                       /* the spindle stops for the change, starts after */
 	n = cm_gcode(&P, buf, sizeof buf, NULL, err, sizeof err);
 	CHECK(n > 0 && strstr(buf, "T3 M6\nS9000 M3\n") && strstr(buf, "M5\nT2 M6\nS9000 M3\n") && strstr(buf, "M5\nM30"));
