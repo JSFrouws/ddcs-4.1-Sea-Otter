@@ -8,6 +8,7 @@
 #include "core/machine.h"
 #include "core/macro.h"
 #include "sim/fpga_sim.h"
+#include "hal/fpga_regs.h"
 
 static bool load_text(const char *src)
 {
@@ -95,6 +96,33 @@ void test_probe(void)
 	CHECK(C.probe_last.valid && C.probe_last.hit);
 	CHECK(C.mo.pos[AX_Z] > -45.15 && C.mo.pos[AX_Z] < -44.99);   /* stopped within 0.15 mm past the touch */
 	CHECK(C.m == M_IDLE && SIM.crashes == 0);
+
+	/* local-58 on the unit: after a touch the app stayed "moving" for good (Start refused) and
+	 * the program never went on. (a) controlled stop off: the touch still brakes on the path,
+	 * nothing is flushed, the program goes on; (b) the FPGA's "playing" flag stuck after the
+	 * touch with the queue empty: ignored after 500 ms, the program ends, Start works again */
+	{
+		go(200, 100, -40);
+		bool gs = SET.graceful_stop; SET.graceful_stop = false; SIM.flush_on_mode_off = true;
+		CHECK(run("G21 G91 G38.2 Z-15 F100\nG90\nM30\n"));
+		CHECK(C.m == M_IDLE && motion_idle(&C.mo) && C.probe_last.valid && C.probe_last.hit);
+		CHECK_NEAR(C.probe_last.at[AX_Z], -50, 0.02);
+		CHECK(SIM.cnt[AX_Z] == (int32_t)C.mo.steps[AX_Z]);   /* nothing dropped: the counter is the command */
+		SET.graceful_stop = gs; SIM.flush_on_mode_off = false;
+
+		go(200, 100, -40);
+		uint32_t stale0 = C.mo.busy_stale;
+		SIM.status_stuck = (uint16_t)FR_STATUS_BLOCK(AX_Z);
+		CHECK(run("G21 G91 G38.2 Z-15 F100\nG90\nM30\n"));
+		CHECK(C.m == M_IDLE && motion_idle(&C.mo) && C.probe_last.hit);
+		CHECK(C.mo.busy_stale == stale0 + 1);
+		CHECK(run("G21 G91 G0 Z5\nG90\nM30\n"));             /* Start is not refused, no new 500 ms wait */
+		CHECK(C.m == M_IDLE && motion_idle(&C.mo) && C.mo.busy_stale == stale0 + 1);
+		CHECK_NEAR(C.mo.pos[AX_Z], C.probe_last.at[AX_Z] + 5, 0.2);
+		SIM.status_stuck = 0;
+		fx_run(100);
+		CHECK(C.mo.stale_bits == 0);                          /* cleared once the flag reads clear */
+	}
 
 	/* G38.2 in the air: no contact = the program stops at the end of the move */
 	go(20, 20, -40);

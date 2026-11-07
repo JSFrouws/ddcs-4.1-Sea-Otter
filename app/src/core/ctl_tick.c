@@ -46,7 +46,7 @@ static uint64_t trace_t0, trace_busy_ms;
 static void trace_add(void)
 {
 	uint64_t now = now_ms();
-	if (!motion_idle(&C.mo) || fpga_moving(&C.fp) || C.pend.held) trace_busy_ms = now;
+	if (!motion_idle(&C.mo) || C.pend.held) trace_busy_ms = now;
 	if (now - trace_busy_ms > 1000 || !trace_busy_ms) return;
 	if (!trace_len) trace_t0 = now;
 	int i = (trace_head + trace_len) % TRACE_N;
@@ -460,7 +460,7 @@ static void probe_watch(void)
 		for (int a = 0; a < NAXES; a++) C.probe.at[a] = cnt[a] / SET.ax[a].steps_per_mm;
 	} else memcpy(C.probe.at, m->pos, sizeof C.probe.at);
 	C.probe.hit = true;
-	motion_stop(&C.mo, false);                           /* brakes; what is queued (<= 30 ms) still plays */
+	motion_brake(&C.mo);                                 /* brakes on the path; what is queued (<= 30 ms) plays, nothing flushed */
 }
 
 /* Everything before the probing move has played and the machine is at rest: check the
@@ -540,8 +540,7 @@ static void inputs(void)
 	C.inputs = fpga_inputs(&C.fp);
 	C.pend = fpga_pendant(&C.fp);
 	if (C.m == M_ESTOP || C.m == M_OFF) {                /* motion is not ticked here: keep its view of the FPGA fresh */
-		C.mo.hw_busy = C.mo.dry ? 0 : fpga_moving(&C.fp);
-		if (!C.mo.dry) C.mo.q_est = fpga_block_queue(&C.fp);
+		motion_read_busy(&C.mo);
 	}
 	bool ext = level_active(SET.estop_port, SET.estop_level_high), pend = SET.pendant_estop && C.pend.estop;
 	bool es = ext || pend;
@@ -680,7 +679,7 @@ void ctl_tick(double dt)
 		/* compare only after everything has been at rest for 3 heartbeats in a row (so the
 		 * latched counters are current); then the counter is the truth - it is what stepped */
 		static int settle;
-		bool rest = motion_idle(&C.mo) && !C.mo.dry && C.m != M_ESTOP && C.m != M_HOMING && !fpga_moving(&C.fp);
+		bool rest = motion_idle(&C.mo) && !C.mo.dry && C.m != M_ESTOP && C.m != M_HOMING;   /* motion_idle: the FPGA too (a stale busy flag ignored) */
 		settle = rest ? settle + 1 : 0;
 		if (settle == 3) {
 			C.pos_checks++;

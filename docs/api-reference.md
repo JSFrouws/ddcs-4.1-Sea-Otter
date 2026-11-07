@@ -166,6 +166,7 @@ Everything in one snapshot. Poll it (e.g. every 0.5–1 s).
 | `drives` | `{"on":true,"enableOut":"OUT3","enableOn":"low"}`: drives on (not OFF), the drive-enable output and its level while on |
 | `outputs` | OUT1–OUT3 as written, bit 0 = OUT1 (1 = on = pulled to COM-) |
 | `axisOutputs` | `{"x":"A","y":"Y","z":"Z","a":"-"}`: the pulse/dir connector each axis drives (`axis.*.output`) |
+| `fpgaBusyStale` | Times the FPGA kept reporting a channel playing for 500 ms with its block queue empty. Such a flag is ignored, so it can't keep `moving` true and block Start; 0 is normal |
 | `blockedBursts` | Moves held back by the level gate (E-stop, drives off, a tripped switch that way) since start, counted per axis per block (the name is kept from the burst era) |
 | `backend` | `real` (the unit's FPGA) or `sim` (simulator) |
 

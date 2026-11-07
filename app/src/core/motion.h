@@ -56,6 +56,7 @@ typedef struct {
 	uint32_t blocks;             /* blocks sent (perf) */
 	bool stop_resync;            /* an immediate stop flushed the queue: adopt the counters silently at rest */
 	int8_t fpga_mode;            /* 1 = the FPGA was put in block mode, -1 = not yet (after fpga_init) */
+	int busy_ticks; uint32_t busy_stale; uint8_t stale_bits;   /* the FPGA reports "playing" with its queue empty: ignored after 500 ms (counted) */
 	int stuck_ticks; bool fpga_stuck;   /* blocks queued but nothing plays: after 300 ms a fault (the controller reports it once) */
 	bool fpga_halted;            /* sticky: the FPGA's queue reads non-empty with nothing playing (only a power cycle clears the FPGA; this clears when the queue reads empty again) */
 	double nudge[NAXES];         /* pendant: distance still to move per axis */
@@ -90,6 +91,7 @@ void motion_init(motion_t *m, fpga_t *f, const double mpos[NAXES]);
 void motion_tick(motion_t *m, double dt);
 bool motion_push(motion_t *m, const gc_op_t *op);     /* false if the queue is full */
 int motion_space(const motion_t *m);
+void motion_read_busy(motion_t *m);                    /* hw_busy from the FPGA, a stale flag ignored */
 bool motion_idle(const motion_t *m);                   /* nothing queued, nothing moving */
 bool motion_wants_more(const motion_t *m);             /* lookahead not yet deep enough */
 void motion_move_to(motion_t *m, const double target[NAXES], double feed, bool rapid);
@@ -99,6 +101,7 @@ void motion_nudge(motion_t *m, int axis, double mm);
 void motion_hold(motion_t *m, bool on);
 #define PROBE_QUEUE_BLOCKS 3
 bool motion_probing(const motion_t *m);               /* a probing move runs or is queued */
+void motion_brake(motion_t *m);                         /* probing: brake on the path, never flush the FPGA queue */
 void motion_stop(motion_t *m, bool immediate);        /* controlled: decel, then flush */
 void motion_home(motion_t *m, int axis);       /* axis -1 = all, in the configured order */
 void motion_set_pos(motion_t *m, int axis, double mm);

@@ -84,7 +84,7 @@ uint16_t sim_read(uint8_t a)
 	switch (a) {
 	case FR_SELECTED: return (uint16_t)SIM.sel;
 	case FR_STATUS: {
-		uint16_t s = 0;
+		uint16_t s = SIM.status_stuck;
 		for (int i = 0; i < NAXES; i++) {
 			if (SIM.blk_on && SIM.blk_steps[i]) s |= (uint16_t)FR_STATUS_BLOCK(i);
 		}

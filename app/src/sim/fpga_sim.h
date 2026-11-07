@@ -56,6 +56,7 @@ typedef struct {
 	int64_t cnt[NAXES];           /* FPGA position counter (counts in DIR-bit sense, preset via 0x05) */
 	int32_t latched[NAXES];       /* counter value at the last heartbeat */
 	/* block mode */
+	uint16_t status_stuck;        /* tests: bits that stay set in the status register (a "playing" flag that never clears) */
 	bool flush_on_mode_off;       /* tests: 0x42 = 0x20+ch empties the queue (unmeasured) */
 	uint16_t axis_mode[NAXES];    /* last 0x42 written per channel */
 	uint32_t blocks, blocks_played;   /* pushed into the queue / finished playing */

@@ -333,6 +333,39 @@ void motion_stop(motion_t *m, bool immediate)
 	memcpy(m->plan_end, m->pos, sizeof m->plan_end);
 }
 
+/* The probe touched (test manager, local-58 2026-11-07: after a touch the app stayed "moving"
+ * for good and Start was refused). Whatever motion.graceful_stop says, a probing move brakes on
+ * its path and the FPGA queue is NOT flushed: only 30 ms is queued while probing, so it plays
+ * out (that overtravel is what the probe allows for), and the unmeasured block-mode flush
+ * (mode off/on) is never used mid-block. */
+void motion_brake(motion_t *m)
+{
+	memset(m->jog, 0, sizeof m->jog);
+	memset(m->nudge, 0, sizeof m->nudge); memset(m->nudge_in, 0, sizeof m->nudge_in);
+	if (!m->dry && m->active && m->op.kind == OP_LINE && m->v > 1e-6) { begin_brake(m); m->hold = false; return; }
+	flush_queue(m);
+	if (!m->dry) for (int a = 0; a < NAXES; a++) m->pos[a] = (double)m->steps[a] / SET.ax[a].steps_per_mm;   /* what was sent plays */
+	m->active = false; m->v = 0; m->a = 0; m->stopping = false; m->hold = false;
+	memcpy(m->plan_end, m->pos, sizeof m->plan_end);
+}
+
+/* In block mode the status says "playing" only while a block plays - 10 ms each. With the queue
+ * empty that can last one block, not 500 ms: a flag still set then is stale (seen after a probe
+ * stop on the unit: "moving" stayed true for good, Start refused). It is ignored and counted. */
+void motion_read_busy(motion_t *m)
+{
+	m->hw_busy = m->dry ? 0 : fpga_moving(m->f);
+	if (m->dry) return;
+	m->q_est = fpga_block_queue(m->f);
+	m->stale_bits &= m->hw_busy;                         /* a stale flag that cleared is forgotten */
+	if (m->q_est > 0) { m->busy_ticks = 0; return; }
+	m->hw_busy &= (uint8_t)~m->stale_bits;               /* known stale: no 500 ms wait again */
+	if (!m->hw_busy) { m->busy_ticks = 0; return; }
+	if (++m->busy_ticks < 50) return;
+	m->stale_bits |= m->hw_busy; m->busy_stale++; m->busy_ticks = 0;
+	m->hw_busy = 0;
+}
+
 void motion_nudge(motion_t *m, int a, double mm) { m->nudge[a] += mm; m->nudge_in[a] += mm; if (mm) m->last_dir[a] = mm > 0 ? 1 : -1; }
 
 static bool next_op(motion_t *m)
@@ -772,8 +805,7 @@ static int emit_block(motion_t *m)
  * wall time. */
 static void tick_blocks(motion_t *m, double dt)
 {
-	m->hw_busy = fpga_moving(m->f);
-	m->q_est = fpga_block_queue(m->f);
+	motion_read_busy(m);
 	rescale(m);
 	if (m->stopping && (m->stop_left -= dt) < 0) { motion_stop(m, true); m->stop_cut = true; }
 	int target = (m->feed_ahead_ms > SET.queue_ms ? m->feed_ahead_ms : SET.queue_ms) / 10;
