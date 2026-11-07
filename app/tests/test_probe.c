@@ -119,6 +119,14 @@ void test_probe(void)
 		CHECK(run("G21 G91 G0 Z5\nG90\nM30\n"));             /* Start is not refused, no new 500 ms wait */
 		CHECK(C.m == M_IDLE && motion_idle(&C.mo) && C.mo.busy_stale == stale0 + 1);
 		CHECK_NEAR(C.mo.pos[AX_Z], C.probe_last.at[AX_Z] + 5, 0.2);
+		/* stuck while idle (Reset after the touch, then a jog): clears by itself within 0.5 s */
+		act(C_STOP, NULL, SRC_PANEL);
+		SIM.status_stuck = (uint16_t)FR_STATUS_BLOCK(AX_Y);
+		fx_run(20);
+		CHECK(!motion_idle(&C.mo));                           /* a fresh bit: busy until proven stale */
+		fx_run(600);
+		CHECK(motion_idle(&C.mo) && C.mo.busy_stale == stale0 + 2);
+		CHECK(run("G21 G91 G0 Z1\nG90\nM30\n") && C.m == M_IDLE);
 		SIM.status_stuck = 0;
 		fx_run(100);
 		CHECK(C.mo.stale_bits == 0);                          /* cleared once the flag reads clear */

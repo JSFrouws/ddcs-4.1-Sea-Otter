@@ -167,6 +167,7 @@ Everything in one snapshot. Poll it (e.g. every 0.5–1 s).
 | `outputs` | OUT1–OUT3 as written, bit 0 = OUT1 (1 = on = pulled to COM-) |
 | `axisOutputs` | `{"x":"A","y":"Y","z":"Z","a":"-"}`: the pulse/dir connector each axis drives (`axis.*.output`) |
 | `fpgaBusyStale` | Times the FPGA kept reporting a channel playing for 500 ms with its block queue empty. Such a flag is ignored, so it can't keep `moving` true and block Start; 0 is normal |
+| `fpgaStatus` / `fpgaBusy` | The FPGA status register as read now (hex), and the axes counted as still stepping (bit 0 = X, 1 = Y, 2 = Z, 3 = A) after a stale flag is masked |
 | `blockedBursts` | Moves held back by the level gate (E-stop, drives off, a tripped switch that way) since start, counted per axis per block (the name is kept from the burst era) |
 | `backend` | `real` (the unit's FPGA) or `sim` (simulator) |
 
