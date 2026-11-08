@@ -539,7 +539,7 @@ static void probe_jog_guard(void)
 	C.probe_was = on; C.probe_chg_ms = now;
 	if (!on || !settled || C.mo.dry || motion_idle(&C.mo)) return;
 	int wa = -1;                                         /* a wheel move: the axis it drives */
-	for (int a = 0; a < NAXES; a++) if (fabs(C.mo.nudge[a]) > 1e-9 || (fabs(C.mo.jv[a]) > 1e-12 && !C.mo.jog[a])) wa = a;
+	for (int a = 0; a < NAXES; a++) if (fabs(C.mo.nudge[a]) > 1e-9 || (fabs(C.mo.jv[a]) > 1e-12 && !C.mo.jog[a] && !C.mo.kstep[a])) wa = a;
 	if (C.m == M_MOVE) act(C_STOP, NULL, SRC_MACHINE);
 	else if (C.m == M_IDLE || C.m == M_TOOL) motion_stop(&C.mo, false);
 	else return;
@@ -674,6 +674,8 @@ void ctl_tick(double dt)
 	}
 
 	if (C.m == M_RUN) feed_program();
+	/* a held jog key: its time from the real press, not the motion's (which runs the queue ahead) */
+	for (int a = 0; a < NAXES; a++) if (C.mo.jramp[a]) C.mo.held[a] = (now_ms() - C.jog_press_ms[a]) / 1000.0;
 	if ((C.m != M_ESTOP && C.m != M_OFF) || C.mo.stopping) motion_tick(&C.mo, dt);   /* a controlled stop brakes on in E-stop */
 	if (C.mo.fpga_stuck) {                                /* block mode: the FPGA stopped playing its queue (2026-11-01) */
 		C.mo.fpga_stuck = false;

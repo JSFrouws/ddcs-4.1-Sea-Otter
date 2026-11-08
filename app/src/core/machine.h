@@ -49,6 +49,8 @@ typedef struct {
 	bool spindle; double rpm; int coolant;
 	uint8_t out_manual;            /* OUT1..3 switched by hand (Run, jog pane, F6 Outputs): the ones with no function */
 	uint32_t probe_seq;            /* +1 for every probe result (probe_last) */
+	uint32_t load_seq;             /* +1 for every program loaded */
+	uint64_t jog_press_ms[NAXES];  /* when a jog key was pressed (the held key's ramp) */
 	int armed, run_mode;
 	program_t prog;
 	gc_t gc; bool feeding;

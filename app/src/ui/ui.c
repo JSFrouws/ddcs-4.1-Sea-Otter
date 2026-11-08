@@ -11,8 +11,10 @@ ui_t U;
 void (*ui_yield)(void);
 const char *const KEY_NAMES[K__N] = { "", "F1", "F2", "F3", "F4", "F5", "F6", "F7",
 	"TAB", "SEL", "SHIFT", "MOD", "MODE", "CANCEL", "YP", "ENTER", "XM", "YM", "XP" };
-const double JOG_STEPS[] = { 0.01, 0.1, 1, 10, 0 };   /* 0 = continuous */
-const int NJOG_STEPS = 5;
+/* a press moves the step and a held key goes on continuously at a slow ramp; 0 = continuous
+ * from the press at the full jog speed. 0.5 mm is the default (owner 2026-11-08) */
+const double JOG_STEPS[] = { 0.01, 0.1, 0.5, 1, 10, 0 };
+const int NJOG_STEPS = 6;
 const char *UI_SRC_DIRS[3] = { "/local", "/udisk-sda1", "/udisk-sda" };
 const char *const UI_SRC_NAMES[3] = { "Local", "USB", "USB (2)" };
 
@@ -103,6 +105,9 @@ void ui_scan_files(void)
 void ui_goto(scr_t s)
 {
 	if (s == SCR_JOG && ctl_busy()) { ctl_toast(true, "Jog is locked while %s - Pause / Reset first", STATE_NAMES[C.m]); return; }
+	/* the Run page opens on the toolpath, never on the jog pane where the arrows move the machine
+	 * (owner 2026-11-08, after zoom presses jogged Z and Y) */
+	if (s == SCR_RUN && U.screen != SCR_RUN && U.pane[SCR_RUN] % 3 == 2) { U.pane[SCR_RUN] = 0; U.rjmode = 0; }
 	if (s != U.screen) U.last_screen = U.screen;
 	U.screen = s;
 	if (U.screen == SCR_FILES) ui_scan_files();
@@ -205,6 +210,11 @@ void ui_render(fb_t *fb)
 	if (ui_yield) STALL_WATCH("render:yield", ui_yield());   /* the long draws outside the toolpath yield too (2026-10-31) */
 	if (C.m == M_RUN && U.screen == SCR_JOG) U.screen = SCR_RUN;   /* started remotely while on Jog */
 	if (U.screen == SCR_RUN && U.pane[SCR_RUN] % 3 == 2 && !run_jog_allowed()) { U.pane[SCR_RUN] = 0; U.rjmode = 0; }   /* a program started: back to the toolpath */
+	static uint32_t load_seen;                            /* a program loaded (panel, API, Files): */
+	if (C.load_seq != load_seen) {                       /* the Run page back on the toolpath (owner 2026-11-08) */
+		load_seen = C.load_seq;
+		if (U.pane[SCR_RUN] % 3 == 2) { U.pane[SCR_RUN] = 0; U.rjmode = 0; }
+	}
 	run_probe_poll();
 	/* CPU saver ends on an E-stop or a limit: the operator needs to see where the tool is
 	 * (user requirement). It stays on ISO until changed again with F4. */

@@ -51,9 +51,15 @@ static bool run_macro(const char *file)
 static void go(double x, double y, double z)
 {
 	char b[120];
+	int p = U.pane[SCR_RUN], rj = U.rjmode;
 	snprintf(b, sizeof b, "G90 G53 G0 Z%.3f\nG53 G0 X%.3f Y%.3f\nM30\n", fmax(z, -40), x, y);
 	run(b);
 	if (z < -40) { snprintf(b, sizeof b, "G90 G53 G1 Z%.3f F300\nM30\n", z); run(b); }
+	/* the loads put the Run page back on the toolpath (at the next frame): a test move keeps the pane */
+	static fb_t fb;
+	if (!fb.px) { fb.w = SCR_W; fb.h = SCR_H; fb.px = calloc((size_t)SCR_W * SCR_H, 2); }
+	ui_render(&fb);
+	U.pane[SCR_RUN] = p; U.rjmode = rj;
 }
 
 static void psnap(const char *name)
@@ -84,6 +90,59 @@ static double ed_value(void)
 	return (U.ed.neg ? -1 : 1) * atof(s);
 }
 
+/* owner 2026-11-08: a jog key press moves the step (0.5 mm by default) and presses add up -
+ * none is lost while the axis still moves; a key held past 0.2 s jogs on continuously, slowly
+ * at first (1 mm/s up to 1 s, 10 mm/s at 2 s); Reset stops it and drops the rest */
+static void test_jog_keys(void)
+{
+	SUITE("Jog keys: presses add up, a held key ramps slowly");
+	ui_init();
+	CHECK_NEAR(JOG_STEPS[U.step], 0.5, 0);                    /* the default step */
+	go(150, 30, -20);
+	U.screen = SCR_JOG; U.pane[SCR_JOG] = 0;
+	/* ten quick presses (50 ms apart, quicker than a step takes) = 5 mm, exactly */
+	double x0 = C.mo.pos[AX_X];
+	for (int i = 0; i < 10; i++) { ui_key(K_XP); fx_run(20); ui_key_release(K_XP); fx_run(30); }
+	fx_until_idle(5000);
+	CHECK_NEAR(C.mo.pos[AX_X] - x0, 5, 1e-6);
+	/* a press shorter than the hold time: the one step */
+	x0 = C.mo.pos[AX_X];
+	ui_key(K_XM); fx_run(150); ui_key_release(K_XM); fx_until_idle(5000);
+	CHECK_NEAR(x0 - C.mo.pos[AX_X], 0.5, 1e-6);
+	/* held: 1 mm/s at first, faster after 1 s, 10 mm/s at 2 s */
+	double y0 = C.mo.pos[AX_Y];
+	ui_key(K_YP); fx_run(800);
+	CHECK(C.mo.jog[AX_Y] == 1 && C.mo.jv[AX_Y] > 0.5 && C.mo.jv[AX_Y] <= 1 + 1e-6);
+	fx_run(700);                                              /* 1.5 s: 5.5 mm/s */
+	CHECK(C.mo.jv[AX_Y] > 4.5 && C.mo.jv[AX_Y] < 6.5);
+	fx_run(500);                                              /* 2 s */
+	CHECK(fabs(C.mo.jv[AX_Y] - fmin(10, SET.jog_speed)) < 1);
+	ui_key_release(K_YP); fx_until_idle(5000);
+	double dy = C.mo.pos[AX_Y] - y0;
+	printf("  held 2 s: Y moved %.3f mm\n", dy);
+	CHECK(dy > 1.2 && dy < 9);
+	/* Reset in the middle of twenty presses: it stops, the rest is dropped */
+	x0 = C.mo.pos[AX_X];
+	for (int i = 0; i < 20; i++) { ui_key(K_XP); ui_key_release(K_XP); }
+	fx_run(100);
+	ui_key(K_F3); fx_until_idle(5000);
+	CHECK(C.mo.pos[AX_X] - x0 < 9 && fabs(C.mo.kstep[AX_X]) < 1e-12 && motion_idle(&C.mo));
+	/* the Run page's jog pane does the same */
+	U.screen = SCR_RUN; U.pane[SCR_RUN] = 2; U.rjmode = 0;
+	x0 = C.mo.pos[AX_X];
+	for (int i = 0; i < 4; i++) { ui_key(K_XM); ui_key_release(K_XM); fx_run(10); }
+	fx_until_idle(5000);
+	CHECK_NEAR(x0 - C.mo.pos[AX_X], 2, 1e-6);
+	/* a program loaded, or the Run page opened from another screen: the toolpath, not the jog pane */
+	load_text("G0 X0\nM30\n");
+	psnap("51_run_after_load");
+	CHECK(ui_pane() == 0 && U.rjmode == 0);
+	U.pane[SCR_RUN] = 2; U.rjmode = 2;
+	ui_goto(SCR_JOG); ui_goto(SCR_RUN);
+	CHECK(ui_pane() == 0 && U.rjmode == 0);
+	U.screen = SCR_RUN; U.pane[SCR_RUN] = 0;
+}
+
 /* user 2026-11-08: the Run page's third pane (the DRO) jogs with the arrows while no program
  * runs; F4 Zero axis (0, then the tool radius), F5 probe in a direction (then the value of
  * the touch point, the radius remembered) and macros on F1-F4 / F6, F6 the outputs */
@@ -100,8 +159,8 @@ static void test_jog_pane(void)
 	psnap("50_run_jog_pane");
 	/* the arrows jog, the step as on the Jog page */
 	go(80, 100, -55);
-	U.step = 2;                                              /* 1 mm */
-	ui_key(K_XP); fx_until_idle(5000);
+	U.step = 3;                                              /* 1 mm */
+	ui_key(K_XP); ui_key_release(K_XP); fx_until_idle(5000);
 	CHECK_NEAR(C.mo.pos[AX_X], 81, 1e-6);
 	/* F4 Zero axis: a direction = 0, the same again = minus the direction times the tool radius */
 	ui_key(K_F4);
@@ -112,7 +171,7 @@ static void test_jog_pane(void)
 	ui_key(K_XP); CHECK_NEAR(WD.wcs[0].off[AX_X], 84, 1e-9);   /* X here = -3 */
 	CHECK(U.rjmode == 0);                                      /* the radius ends zero mode (owner 2026-11-08) */
 	{ sk_t sk[7] = { { 0 } }; run_sk(sk); CHECK(!sk[3].on); }
-	ui_key(K_XP); fx_until_idle(5000); CHECK_NEAR(C.mo.pos[AX_X], 82, 1e-6);   /* the arrow jogs again */
+	ui_key(K_XP); ui_key_release(K_XP); fx_until_idle(5000); CHECK_NEAR(C.mo.pos[AX_X], 82, 1e-6);   /* the arrow jogs again */
 	go(81, 100, -55); fx_until_idle(5000);
 	ui_key(K_F4); ui_key(K_XP); CHECK_NEAR(WD.wcs[0].off[AX_X], 81, 1e-9);
 	ui_key(K_YP); CHECK(U.rjmode == 1);                        /* another direction: still zero mode */
@@ -128,6 +187,7 @@ static void test_jog_pane(void)
 	run_probe_poll();
 	CHECK(!C.macro_on && U.ed.on && strstr(U.ed.label, "X+") != NULL && fabs(ed_value()) < 1e-9);
 	CHECK(C.probe_last.hit && fabs(C.probe_last.at[AX_X] - 100) < 0.05);
+	CHECK_NEAR(C.mo.pos[AX_X], C.probe_last.at[AX_X] - SET.probe_retract, 1e-6);   /* backed off exactly 2 from the touch (it read 1.931) */
 	CHECK(ui_pane() == 2 && U.rjmode == 2);                    /* back in the jog pane */
 	U.ed.on = false; U.ed.ok(-3, U.ed.ctx);                    /* the tool's centre: 3 mm before the edge */
 	CHECK_NEAR(WD.wcs[0].off[AX_X], C.probe_last.at[AX_X] + 3, 1e-9);
@@ -513,5 +573,6 @@ void test_probe(void)
 	CHECK(SIM.crashes == 0);
 	SIM.bore_on = false; SIM.box_on = true;
 	test_jog_pane();
+	test_jog_keys();
 	macro_dir_sys[0] = 0;
 }

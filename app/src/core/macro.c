@@ -78,17 +78,20 @@ static int scan_dir(const char *dir, const char *prefix, bool user, macro_t *lis
  * also as 'mandatory' macros"). Always there, nothing to install; they only measure (one
  * touch, or two with a slow second feed), back off, and leave the result in #5061-#5063 /
  * the probe result. The Run page's jog pane (F5 + a direction) then asks the value of the
- * touch point. */
-#define DIRPROBE(AX, S, NS) \
+ * touch point.
+ * The last back-off goes to exactly probe.retract from the touch point (#506N), not from where
+ * the axis came to rest: it runs on a little past the touch (the queue and the braking), so a
+ * relative back-off left the readout at 1.931 instead of 2 after entering 0 (owner 2026-11-08). */
+#define DIRPROBE(AX, S, NS, N) \
 	"(name: Probe " #AX #S ")\n(info: Touches in " #AX #S " from here and backs off; sets nothing itself)\n" \
 	"G21 G90 G94 G17 G40 G49 G80\n#3 = {probe.slow_feed}\n" \
 	"G91 G38.2 " #AX #S "{probe.travel} F{probe.feed}\nIF [#3 LE 0] GOTO 20\n" \
 	"G91 G0 " #AX #NS "{probe.retract}\nG91 G38.2 " #AX #S "[{probe.retract} * 2] F#3\n" \
-	"N20 G91 G0 " #AX #NS "{probe.retract}\nG90\n"
+	"N20 G90 G0 " #AX "[#506" #N " " #NS " {probe.retract}]\n"
 static const struct { const char *path, *text; } BUILTIN[] = {
-	{ "builtin:probe-x+", DIRPROBE(X, +, -) }, { "builtin:probe-x-", DIRPROBE(X, -, +) },
-	{ "builtin:probe-y+", DIRPROBE(Y, +, -) }, { "builtin:probe-y-", DIRPROBE(Y, -, +) },
-	{ "builtin:probe-z-", DIRPROBE(Z, -, +) },
+	{ "builtin:probe-x+", DIRPROBE(X, +, -, 1) }, { "builtin:probe-x-", DIRPROBE(X, -, +, 1) },
+	{ "builtin:probe-y+", DIRPROBE(Y, +, -, 2) }, { "builtin:probe-y-", DIRPROBE(Y, -, +, 2) },
+	{ "builtin:probe-z-", DIRPROBE(Z, -, +, 3) },
 };
 
 const char *macro_builtin_text(const char *path)

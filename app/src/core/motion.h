@@ -63,6 +63,11 @@ typedef struct {
 	double nudge_in[NAXES];      /* pendant: distance clicked in since the last slice */
 	double wheel_v[NAXES];       /* pendant: the wheel's own speed, mm/s, averaged over ~80 ms (feedforward) */
 	int jog[NAXES];              /* continuous jog per axis: direction, 0 = off (several keys at once, user 2026-11-02) */
+	/* jog keys (owner 2026-11-08): every press adds its step to kstep (signed mm still to go, so
+	 * quick presses add up and none is lost); a key still held after JOG_HOLD_S becomes a
+	 * continuous jog whose speed ramps slowly (jramp, held = seconds since the press) */
+	double kstep[NAXES], held[NAXES];
+	bool jramp[NAXES];
 	double jv[NAXES], ja[NAXES]; /* jog / wheel S-curve state per axis: speed mm/s, accel mm/s² */
 	int last_dir[NAXES];
 	int line;                    /* source line of the op being executed */
@@ -96,6 +101,9 @@ bool motion_idle(const motion_t *m);                   /* nothing queued, nothin
 bool motion_wants_more(const motion_t *m);             /* lookahead not yet deep enough */
 void motion_move_to(motion_t *m, const double target[NAXES], double feed, bool rapid);
 void motion_jog_cont(motion_t *m, int axis, int dir); /* dir 0 = stop that axis (controlled); axis -1 = stop all */
+#define JOG_HOLD_S 0.2                               /* a jog key held longer is a continuous jog */
+void motion_jog_key(motion_t *m, int axis, int dir, double step);   /* a jog key pressed: step now, held = ramped continuous */
+double motion_jog_ramp(double held_s);               /* the held key's speed after held_s seconds, mm/s (0 = not yet) */
 bool motion_jogging(const motion_t *m);               /* any continuous jog held */
 void motion_nudge(motion_t *m, int axis, double mm);
 void motion_hold(motion_t *m, bool on);

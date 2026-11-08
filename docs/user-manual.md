@@ -130,8 +130,15 @@ Every other key works as usual, F2 Pause and F3 Reset included.
    the soft limits - the same check Start makes.
 
 ### 3.3 Zero the workpiece
-1. Jog to the part's edge (Jog: arrow keys; **F4 Step** picks 0.01 / 0.1 / 1 / 10 mm or
-   continuous).
+1. Jog to the part's edge (Jog: arrow keys; **F4 Step** picks 0.01 / 0.1 / **0.5** (the
+   default) / 1 / 10 mm or continuous).
+   - **A press moves one step**, and presses add up: ten quick presses of 0.5 mm make
+     exactly 5 mm, also when you press faster than the axis moves. Reset (F3) stops it and
+     drops what is left.
+   - **Held longer than 0.2 s** the key jogs on continuously, slowly at first so you can
+     still stop within half a millimetre: 1 mm/s for the first second, then faster, 10 mm/s
+     at 2 s, up to the jog speed. Releasing it brakes.
+   - *Continuous* jogs at the full jog speed from the press, with no step.
 2. **Shift + the axis key towards the part** sets that axis: with an edge Ø set (Jog setup,
    or Tools › F3) it accounts for the radius (X+ edge → X = −Ø/2). Press the same key again
    to set 0 instead.
@@ -280,9 +287,12 @@ neither stops a jog nor reads as "already touching" at the next probing move.
 ### 3.5a Jogging from the Run page (the jog pane)
 While **no program runs**, **Tab** has a third stop after Toolpath and Program: the
 left panel with the coordinates (it gets the focus frame; its title says *JOG*). Tab skips it
-while a program runs, holds or waits at a tool change, and starting a program leaves it. Here:
+while a program runs, holds or waits at a tool change, and starting a program leaves it.
+Loading a program, or coming to the Run page from another screen, always opens it on the
+toolpath: the arrows move the machine only after a deliberate Tab. Here:
 - **The arrows jog**: X− X+ Y+ Y−, **Cancel** Z+, **Enter** Z−, **Select** A+, **Modify** A−,
-  with the step set on the Jog page (*continuous*: while the key is held). No pendant needed.
+  as on the Jog page (a press = one step, held = the slow continuous ramp, § 3.3). The step
+  is set on the Jog page (F4). No pendant needed.
 - **F4 Zero axis**: then a direction key sets that axis to **0** here. The **same key
   again** sets it to minus the direction times the radius of the tool in the spindle (X+
   twice with a 6 mm tool: X = −3, the tool touching an edge on its + side) and **ends zero
@@ -290,7 +300,7 @@ while a program runs, holds or waits at a tool change, and starting a program le
   the F4 key is orange.
 - **F5 Probe·Macro**: then
   - **a direction** (X± Y± with the arrows, **Enter** for Z−) probes that way at once (probe
-    feed, as far as *Furthest search distance*, two touches with a slow feed set), backs off,
+    feed, as far as *Furthest search distance*, two touches with a slow feed set), backs off to exactly *Back-off* from the touch point (2 mm: entering 0 then reads 2.000),
     and then **asks the value of the touch point**. Enter sets the active work offset so the
     touch point has that value; Cancel changes nothing. The value offered: a value on the side
     the probe came from (X+ probing and −3, or X− probing and +3) is taken as the tool's

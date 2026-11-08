@@ -461,7 +461,8 @@ static void effect(cmd_t c, const arg_t *a, mstate_t from, src_t src)
 	switch (c) {
 	case C_JOG:
 		C.tc_confirm = false;                           /* the return move shown is out of date */
-		if (a->cont) motion_jog_cont(&C.mo, a->axis, a->dir);
+		if (a->kind == 2) { motion_jog_key(&C.mo, a->axis, a->dir, a->dist); C.jog_press_ms[a->axis] = now_ms(); }   /* a jog key: step, held = ramped (owner 2026-11-08) */
+		else if (a->cont) motion_jog_cont(&C.mo, a->axis, a->dir);
 		else if (a->kind == 1) motion_nudge(&C.mo, a->axis, a->dir * a->dist);
 		else {
 			double t[NAXES], lo, hi;
@@ -626,6 +627,7 @@ static void effect(cmd_t c, const arg_t *a, mstate_t from, src_t src)
 		C.prog = np;
 		ctl_run_start_assumed();
 		memset(&np, 0, sizeof np);
+		C.load_seq++;
 		C.resume_line = -1; C.work_done = -1;
 		ctl_toast(false, "Loaded %s - %d lines%s%s", C.prog.name, C.prog.nlines, C.prog.warn[0] ? " - " : "", C.prog.warn);
 		break;

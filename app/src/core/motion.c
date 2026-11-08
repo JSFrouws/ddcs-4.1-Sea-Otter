@@ -258,7 +258,7 @@ static void replan(motion_t *m)
 bool motion_idle(const motion_t *m)
 {
 	if (m->active || m->qn || motion_jogging(m) || m->home.on || m->hw_busy || m->q_est) return false;
-	for (int a = 0; a < NAXES; a++) if (fabs(m->nudge[a]) > 1e-9 || fabs(m->jv[a]) > 1e-12) return false;
+	for (int a = 0; a < NAXES; a++) if (fabs(m->nudge[a]) > 1e-9 || fabs(m->kstep[a]) > 1e-9 || fabs(m->jv[a]) > 1e-12) return false;
 	return true;
 }
 
@@ -300,7 +300,7 @@ void motion_stop(motion_t *m, bool immediate)
 {
 	bool brake = !immediate && !m->dry && SET.graceful_stop;   /* a jog / wheel move brakes on its ramp */
 	memset(m->jog, 0, sizeof m->jog); m->home.on = false;
-	memset(m->nudge, 0, sizeof m->nudge); memset(m->nudge_in, 0, sizeof m->nudge_in); memset(m->wheel_v, 0, sizeof m->wheel_v);
+	memset(m->nudge, 0, sizeof m->nudge); memset(m->nudge_in, 0, sizeof m->nudge_in); memset(m->wheel_v, 0, sizeof m->wheel_v); memset(m->kstep, 0, sizeof m->kstep);
 	if (!immediate && !m->dry && SET.graceful_stop && m->active && m->op.kind == OP_LINE && m->v > 1e-6) {
 		/* Controlled stop (user requirement 2026-10-18): brake along the programmed path at the
 		 * axes' max deceleration so no step is lost (a lost step means re-homing and re-zeroing
@@ -343,7 +343,7 @@ void motion_stop(motion_t *m, bool immediate)
 void motion_brake(motion_t *m)
 {
 	memset(m->jog, 0, sizeof m->jog);
-	memset(m->nudge, 0, sizeof m->nudge); memset(m->nudge_in, 0, sizeof m->nudge_in);
+	memset(m->nudge, 0, sizeof m->nudge); memset(m->nudge_in, 0, sizeof m->nudge_in); memset(m->kstep, 0, sizeof m->kstep);
 	if (!m->dry && m->active && m->op.kind == OP_LINE && m->v > 1e-6) { begin_brake(m); m->hold = false; return; }
 	flush_queue(m);
 	if (!m->dry) for (int a = 0; a < NAXES; a++) m->pos[a] = (double)m->steps[a] / SET.ax[a].steps_per_mm;   /* what was sent plays */
@@ -529,9 +529,32 @@ static void run_lines(motion_t *m, double dt)
  * is positioning, not milling, so no compensation for the diagonal (user 2026-11-02). */
 void motion_jog_cont(motion_t *m, int a, int dir)
 {
-	if (a < 0) { memset(m->jog, 0, sizeof m->jog); return; }
-	m->jog[a] = dir;
+	if (a < 0) { memset(m->jog, 0, sizeof m->jog); memset(m->jramp, 0, sizeof m->jramp); return; }
+	m->jog[a] = dir; m->jramp[a] = false;
 	if (dir) m->last_dir[a] = dir;
+}
+
+/* A jog key pressed (owner 2026-11-08): its step is added to what is still to go, so ten quick
+ * presses of 0.5 mm make 5 mm, none lost while the axis moves; the other way drops the rest
+ * (the axis brakes and turns). Held on, the key becomes a continuous jog after JOG_HOLD_S at
+ * motion_jog_ramp()'s speed; releasing it (motion_jog_cont(a, 0)) brakes. */
+void motion_jog_key(motion_t *m, int a, int dir, double step)
+{
+	if (a < 0 || a >= NAXES || !dir || m->stopping) return;
+	if (m->kstep[a] * dir < 0) m->kstep[a] = 0;
+	m->kstep[a] += dir * step;
+	m->jog[a] = dir; m->jramp[a] = true; m->held[a] = 0;
+	m->last_dir[a] = dir;
+}
+
+/* the held key's speed: nothing until JOG_HOLD_S (a click), 1 mm/s up to 1 s, 10 mm/s at 2 s,
+ * then on at the same 9 mm/s² (capped by the jog speed) - slow enough to stop within 0.5 mm
+ * early on, fast enough for a long way */
+double motion_jog_ramp(double t)
+{
+	if (t < JOG_HOLD_S) return 0;
+	if (t < 1) return 1;
+	return 1 + 9 * (t - 1);
 }
 
 bool motion_jogging(const motion_t *m)
@@ -629,7 +652,7 @@ static void run_simple(motion_t *m, double dt)
 	 * timed out into a cut-dead stop (local-78, B1). What comes in meanwhile is dropped. */
 	if (m->stopping) {
 		memset(m->jog, 0, sizeof m->jog);
-		memset(m->nudge, 0, sizeof m->nudge); memset(m->nudge_in, 0, sizeof m->nudge_in);
+		memset(m->nudge, 0, sizeof m->nudge); memset(m->nudge_in, 0, sizeof m->nudge_in); memset(m->kstep, 0, sizeof m->kstep);
 	}
 	for (int a = 0; a < NAXES; a++) {
 		double vcap = fmin(SET.ax[a].max_speed, SUSTAIN_SPS / SET.ax[a].steps_per_mm);
@@ -639,9 +662,24 @@ static void run_simple(motion_t *m, double dt)
 		 * detents, a hand that catches), and it decays to 0 within a few slices of the last click */
 		m->wheel_v[a] += (m->nudge_in[a] / dt - m->wheel_v[a]) * fmin(1.0, dt / 0.08);
 		m->nudge_in[a] = 0;
-		if (jog) {
+		/* jog keys: the steps pressed go first, at the jog speed, landing exactly; a key held
+		 * on past JOG_HOLD_S then continues from there at the slow ramp (owner 2026-11-08) */
+		bool click = fabs(m->kstep[a]) > 1e-9, ramp = jog && m->jramp[a];
+		double vr = ramp ? motion_jog_ramp(m->held[a]) : 0;
+		if (click || (ramp && vr <= 0)) {
+			s = click ? (m->kstep[a] > 0 ? 1 : -1) : m->jog[a];
+			double r = room(m, a, s);
+			if (r < 0.0005 && fabs(m->jv[a]) < 1e-9) {            /* at the limit: drop the rest */
+				m->kstep[a] = 0; m->jog[a] = 0;
+				if (r < 1e17) m->soft_stop = a + 1;
+				continue;
+			}
+			if (!click && fabs(m->jv[a]) < 1e-12) continue;      /* held, not yet continuous: wait */
+			dist = click ? fmin(fabs(m->kstep[a]), r) : 0;
+			vcap = approach_vcap(m, a, s, r, fmin(vcap, SET.jog_speed));
+		} else if (jog) {
 			s = m->jog[a]; dist = room(m, a, s);
-			vcap = approach_vcap(m, a, s, dist, fmin(vcap, SET.jog_speed));
+			vcap = approach_vcap(m, a, s, dist, fmin(vcap, ramp ? fmin(vr, SET.jog_speed) : SET.jog_speed));
 			if (dist < 0.0005 && fabs(m->jv[a]) < 1e-9) {        /* arrived at the limit */
 				if (dist < 1e17) m->soft_stop = a + 1;
 				m->jog[a] = 0; continue;
@@ -676,7 +714,8 @@ static void run_simple(motion_t *m, double dt)
 		} else if (fabs(m->jv[a]) < 1e-12) continue;
 		double step = follow(m, a, s, dist, vcap, dt);
 		m->pos[a] += step;
-		if (wheel) { m->nudge[a] -= step; if (fabs(m->nudge[a]) < 1e-9) m->nudge[a] = 0; }
+		if (click) { m->kstep[a] -= step; if (fabs(m->kstep[a]) < 1e-9 || m->kstep[a] * s < 0) m->kstep[a] = 0; }
+		else if (wheel) { m->nudge[a] -= step; if (fabs(m->nudge[a]) < 1e-9) m->nudge[a] = 0; }
 		if (step) m->last_dir[a] = step > 0 ? 1 : -1;
 		any |= fabs(m->jv[a]) > 1e-12;
 	}

@@ -155,7 +155,7 @@ void jog_key(pkey_t k, bool sh)
 			return;
 		}
 		a.dist = JOG_STEPS[U.step];
-		a.cont = a.dist == 0;
+		a.cont = a.dist == 0; a.kind = a.cont ? 0 : 2;   /* a step: presses add up, held = ramped jog */
 		act(C_JOG, &a, SRC_PANEL);
 		return;
 	}

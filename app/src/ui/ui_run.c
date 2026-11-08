@@ -370,7 +370,7 @@ static bool jog_pane_key(pkey_t k)
 	if (mode == 2) { dir_probe(ax, dir); return true; }
 	if (U.synth) return true;                             /* the pendant wheel never presses a jog key */
 	arg_t a = { .axis = ax, .dir = dir };
-	a.dist = JOG_STEPS[U.step]; a.cont = a.dist == 0;
+	a.dist = JOG_STEPS[U.step]; a.cont = a.dist == 0; a.kind = a.cont ? 0 : 2;
 	act(C_JOG, &a, SRC_PANEL);
 	return true;
 }

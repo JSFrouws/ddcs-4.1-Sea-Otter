@@ -134,9 +134,9 @@ void test_ui(void)
 
 	/* jog keys move the machine; Mode back to Run; start -> Mode refuses Jog */
 	double y0 = C.mo.pos[AX_Y];
-	ui_key(K_YP);
+	ui_key(K_YP); ui_key_release(K_YP);                      /* a press: one step (0.5 mm) */
 	fx_until_idle(5000);
-	CHECK_NEAR(C.mo.pos[AX_Y], y0 + 1, 1e-9);
+	CHECK_NEAR(C.mo.pos[AX_Y], y0 + 0.5, 1e-9);
 	ui_key(K_MODE);
 	CHECK(U.screen == SCR_RUN);
 	ui_key(K_F1);
