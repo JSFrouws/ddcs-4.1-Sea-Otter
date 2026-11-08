@@ -256,7 +256,7 @@ void ui_render(fb_t *fb)
 	if (hmsg_pending()) sk[6] = (sk_t){ U.shift ? "Message" : "Page R", U.shift ? "acknowledge" : "Shift = msg OK", COL_AMBER };
 	if (U.pagesel) {                        /* the screen menu: F1-F6 = the screens */
 		for (int i = 0; i < 6; i++) sk[i] = (sk_t){ SCR_SHORT[PAGE_KEYS[i]], PAGE_KEYS[i] == U.screen ? "screen · here" : "screen" };
-		sk[6] = (sk_t){ "Page R", "close · Mode: moves" };
+		sk[6] = (sk_t){ "Page R", "close · Mode: moves", 0, 1 };
 	}
 	if (C.m == M_TOOL) sk[2] = (sk_t){ "Reset", "stop program" };
 	if (ctl_busy()) {                       /* while anything moves, F2/F3 are Pause/Reset everywhere */

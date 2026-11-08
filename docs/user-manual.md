@@ -43,7 +43,10 @@ Remote access with a password: [ssh-setup.md](ssh-setup.md).
   (READY, RUN, HOLD, TOOL CHANGE, E-STOP, LIMIT, DRIVES OFF, SIMULATE…).
 - **Soft keys F1–F7** along the bottom: their labels change per screen. **F7 is always
   Page R**: it opens the **screen menu** (below). With **Shift** lit the labels turn amber
-  and show the second functions.
+  and show the second functions; the Shift button on the right turns orange.
+- **An orange key** (soft key or side button) means its mode or menu is active, for
+  example Zero axis or Probe·Macro on the Run page, the screen menu on Page R, or Shift.
+  Machine states such as the spindle or an output keep their on/off line instead.
 - **Right strip**: what **Tab**, **Shift** and **Mode** do right now.
 - **Toasts** (white box near the bottom): the result of what you just did, or why a key
   was refused. Nothing is refused silently.
@@ -282,8 +285,9 @@ while a program runs, holds or waits at a tool change, and starting a program le
   with the step set on the Jog page (*continuous*: while the key is held). No pendant needed.
 - **F4 Zero axis**: then a direction key sets that axis to **0** here. The **same key
   again** sets it to minus the direction times the radius of the tool in the spindle (X+
-  twice with a 6 mm tool: X = −3, the tool touching an edge on its + side); a third press is
-  0 again. Z and A are always 0. F4 again ends it; nothing moves.
+  twice with a 6 mm tool: X = −3, the tool touching an edge on its + side) and **ends zero
+  mode**. Z and A are always 0. F4 again also ends it; nothing moves. While zero mode is on,
+  the F4 key is orange.
 - **F5 Probe·Macro**: then
   - **a direction** (X± Y± with the arrows, **Enter** for Z−) probes that way at once (probe
     feed, as far as *Furthest search distance*, two touches with a slow feed set), backs off,

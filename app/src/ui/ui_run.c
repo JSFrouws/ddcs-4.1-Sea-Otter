@@ -360,7 +360,13 @@ static bool jog_pane_key(pkey_t k)
 		if (k >= K_F1 && k <= K_F4) { if ((int)(k - K_F1) < n) out_toggle(pin[k - K_F1], role[k - K_F1]); return true; }
 	}
 	if (!jk) return false;
-	if (mode == 1) { arg_t a = { .axis = ax, .dir = dir, .kind = 1 }; act(C_TOUCHOFF, &a, SRC_PANEL); return true; }
+	if (mode == 1) {
+		/* the same key twice sets the tool radius, and that ends zero mode (owner 2026-11-08) */
+		bool rad = (ax == AX_X || ax == AX_Y) && C.touch_axis == ax && C.touch_dir == dir;
+		arg_t a = { .axis = ax, .dir = dir, .kind = 1 };
+		if (act(C_TOUCHOFF, &a, SRC_PANEL) && rad) U.rjmode = 0;
+		return true;
+	}
 	if (mode == 2) { dir_probe(ax, dir); return true; }
 	if (U.synth) return true;                             /* the pendant wheel never presses a jog key */
 	arg_t a = { .axis = ax, .dir = dir };
@@ -379,7 +385,7 @@ static void jog_pane_sk(sk_t sk[7])
 			snprintf(sub[s], sizeof sub[s], "%s", macro_keys[s][0] ? "macro" : "Macros: F2");
 			sk[i] = (sk_t){ macro_keys[s][0] ? macro_keys[s] : "—", sub[s], macro_keys[s][0] ? 0 : COL_DIM2 };
 		}
-		sk[4] = (sk_t){ "Probe·Macro", "on · F5 = done", COL_AMBER };
+		sk[4] = (sk_t){ "Probe·Macro", "F5 = done", 0, 1 };
 		return;
 	case 3: {
 		static const char *const RN[] = { "", "Coolant", "Aux M10", "Drives" };
@@ -391,12 +397,12 @@ static void jog_pane_sk(sk_t sk[7])
 			bool on = out_on(pin[i], role[i]);
 			sk[i] = (sk_t){ lab[i], role[i] == OR_ENABLE ? "drive enable" : on ? "on" : "off", role[i] == OR_ENABLE ? COL_DIM2 : on ? COL_GREEN : 0 };
 		}
-		sk[4] = (sk_t){ "Outputs", "on · F5 = done", COL_AMBER };
+		sk[4] = (sk_t){ "Outputs", "F5 = done", 0, 1 };
 		sk[5] = (sk_t){ "Spindle", C.spindle ? "on" : "off", C.spindle ? COL_GREEN : 0 };
 		return;
 	}
 	default:
-		sk[3] = (sk_t){ "Zero axis", U.rjmode == 1 ? "on · F4 = done" : "then a direction", U.rjmode == 1 ? COL_AMBER : 0 };
+		sk[3] = (sk_t){ "Zero axis", U.rjmode == 1 ? "F4 = done" : "then a direction", 0, U.rjmode == 1 };
 		sk[4] = (sk_t){ "Probe·Macro", "then a key" };
 		sk[5] = (sk_t){ "Outputs", "F1-F3, spindle" };
 	}

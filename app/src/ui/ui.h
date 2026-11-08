@@ -76,7 +76,11 @@ enum { LED_START = 1, LED_PAUSE = 2, LED_RESET = 4, LED_SPINDLE = 8, LED_SHIFT =
 #define BODY_Y TOP_H
 #define BODY_H (SCR_H - TOP_H - SK_H)
 
-typedef struct { const char *label, *sub; uint16_t subc; } sk_t;   /* subc 0 = the usual dim colour */
+/* subc 0 = the usual dim colour. on = the key's mode or menu is active: the whole key is drawn
+ * orange instead of "on" in the second line (owner 2026-11-08). Not for machine states such as
+ * the spindle or an output, which have their LED or their own on/off. */
+typedef struct { const char *label, *sub; uint16_t subc; uint8_t on; } sk_t;
+#define COL_ACTIVE RGB(0xd8, 0x74, 0x10)                   /* an active soft key or side button */
 int ui_pane(void);                                 /* index of the focused pane */
 int ui_npanes(scr_t s);
 const char *ui_pane_name(scr_t s, int i);

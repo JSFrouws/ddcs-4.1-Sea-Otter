@@ -190,9 +190,9 @@ void set_sk(sk_t sk[7])
 {
 	sk[0] = (sk_t){ "Save", "" };
 	sk[1] = (sk_t){ "Defaults", "machine" };
-	sk[2] = (sk_t){ "Edit", inl.on ? "accept" : "value" };
+	sk[2] = (sk_t){ "Edit", inl.on ? "accept" : "value", 0, inl.on };
 	sk[3] = (sk_t){ "Export", "to USB" };
-	sk[4] = (sk_t){ "Hint", show_hint ? "hide" : "show" };
+	sk[4] = (sk_t){ "Hint", show_hint ? "hide" : "show", 0, show_hint };
 	sk[5] = (sk_t){ "I/O", "live overview" };
 }
 

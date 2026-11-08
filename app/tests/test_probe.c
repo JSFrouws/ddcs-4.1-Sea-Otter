@@ -107,8 +107,15 @@ static void test_jog_pane(void)
 	ui_key(K_F4);
 	CHECK(U.rjmode == 1);
 	ui_key(K_XP); CHECK_NEAR(WD.wcs[0].off[AX_X], 81, 1e-9);
+	{ sk_t sk[7] = { { 0 } }; run_sk(sk); CHECK(sk[3].on && strncmp(sk[3].sub, "on", 2) != 0); }   /* F4 orange, no "on" */
+	psnap("50b_run_zero_mode");
 	ui_key(K_XP); CHECK_NEAR(WD.wcs[0].off[AX_X], 84, 1e-9);   /* X here = -3 */
-	ui_key(K_XP); CHECK_NEAR(WD.wcs[0].off[AX_X], 81, 1e-9);   /* and 0 again */
+	CHECK(U.rjmode == 0);                                      /* the radius ends zero mode (owner 2026-11-08) */
+	{ sk_t sk[7] = { { 0 } }; run_sk(sk); CHECK(!sk[3].on); }
+	ui_key(K_XP); fx_until_idle(5000); CHECK_NEAR(C.mo.pos[AX_X], 82, 1e-6);   /* the arrow jogs again */
+	go(81, 100, -55); fx_until_idle(5000);
+	ui_key(K_F4); ui_key(K_XP); CHECK_NEAR(WD.wcs[0].off[AX_X], 81, 1e-9);
+	ui_key(K_YP); CHECK(U.rjmode == 1);                        /* another direction: still zero mode */
 	ui_key(K_ENTER); CHECK_NEAR(WD.wcs[0].off[AX_Z], C.mo.pos[AX_Z], 1e-9);   /* Z: always 0 */
 	CHECK_NEAR(C.mo.pos[AX_X], 81, 1e-6);                      /* nothing moved */
 	ui_key(K_F4); CHECK(U.rjmode == 0);

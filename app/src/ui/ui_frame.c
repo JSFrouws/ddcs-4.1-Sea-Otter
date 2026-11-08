@@ -160,6 +160,14 @@ static void softkeys(fb_t *fb, const sk_t sk[7])
 			continue;
 		}
 		char f[4]; snprintf(f, sizeof f, "F%d", i + 1);
+		if (sk[i].on) {                                   /* an active mode or menu: the whole key orange */
+			uint16_t lt = RGB(0xff, 0xe2, 0xad);
+			gfx_fill(fb, x + 2, y + 2, w - 3, SK_H - 3, COL_ACTIVE);
+			gfx_text_c(fb, &font_12, x + w / 2, y + 2, lt, f);
+			gfx_text_c(fb, &font_16, x + w / 2, y + 15, COL_TXT, sk[i].label ? sk[i].label : "—");
+			if (sk[i].sub) gfx_text_c(fb, &font_12, x + w / 2, y + 34, lt, sk[i].sub);
+			continue;
+		}
 		gfx_text_c(fb, &font_12, x + w / 2, y + 2, fc, f);
 		gfx_text_c(fb, &font_16, x + w / 2, y + 15, sk[i].label ? lc : COL_DIM2, sk[i].label ? sk[i].label : "—");
 		if (sk[i].sub) gfx_text_c(fb, &font_12, x + w / 2, y + 34, sk[i].subc ? sk[i].subc : COL_DIM, sk[i].sub);
@@ -169,8 +177,8 @@ static void softkeys(fb_t *fb, const sk_t sk[7])
 static void side_label(fb_t *fb, int cy, const char *key, const char *main, const char *sub, int style)
 {
 	int x = CONTENT_W + 4, w = SIDE_W - 4, h = 58, y = cy - h / 2;
-	uint16_t a = style == 1 ? RGB(0x78, 0x50, 0x0a) : RGB(0x11, 0x34, 0x62);
-	uint16_t b = style == 1 ? RGB(0xbe, 0x80, 0x14) : RGB(0x1d, 0x58, 0xa3);
+	uint16_t a = style == 1 ? COL_ACTIVE : RGB(0x11, 0x34, 0x62);   /* style 1 = active (Shift on): orange */
+	uint16_t b = style == 1 ? COL_ACTIVE : RGB(0x1d, 0x58, 0xa3);
 	if (style == 2) { a = gfx_mix(COL_BG1, a, 8); b = gfx_mix(COL_BG1, b, 8); }
 	gfx_hgrad(fb, x, y, w, h, a, b);
 	gfx_rect(fb, x, y, w + 1, h, style == 1 ? COL_AMBER : COL_EDGE2);
@@ -200,7 +208,6 @@ static void side_strip(fb_t *fb)
 	} else if (U.screen == SCR_RUN || U.screen == SCR_JOG) { snprintf(s1, sizeof s1, "ALT"); snprintf(s2, sizeof s2, "2nd functions F1-F6"); }
 	else { snprintf(s1, sizeof s1, "ALT"); snprintf(s2, sizeof s2, "reverse Tab, last screen"); }
 	if (hmsg_pending()) snprintf(s2, sizeof s2, "then F7 = message OK");
-	if (U.shift) { char t[96]; snprintf(t, sizeof t, "ON · %.80s", s2); snprintf(s2, sizeof s2, "%s", t); }
 	bool lock = ctl_busy() && U.screen != SCR_JOG;
 	side_label(fb, 166, "TAB", tab, tsub, U.ed.on ? 2 : 0);
 	side_label(fb, 309, "SHIFT", s1, s2, U.shift ? 1 : 0);

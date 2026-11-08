@@ -313,7 +313,7 @@ void custom_sk(sk_t sk[7])
 	sk[0] = (sk_t){ "Run", "arm on Run" };
 	sk[1] = (sk_t){ "Edit", "step" };
 	sk[2] = (sk_t){ "Delete", "step" };
-	sk[3] = (sk_t){ "Tool comp", COMP[P.comp], P.comp ? COL_AMBER : 0 };
+	sk[3] = (sk_t){ "Tool comp", COMP[P.comp], 0, P.comp != 0 };
 	sk[4] = (sk_t){ "Clear", clear_ask ? "again = all" : "steps 4 on", clear_ask ? COL_AMBER : 0 };
 	sk[5] = (sk_t){ "Save .nc", "to Local" };
 }
