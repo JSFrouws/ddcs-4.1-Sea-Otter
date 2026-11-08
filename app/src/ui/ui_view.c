@@ -442,7 +442,7 @@ static void draw_view(fb_t *fb, int x, int y, int w, int h, bool mini)
 			if (v->peck && !v->rapid && !pk && !skip && !done) c = PECKC[(v->peck - 1) % 4];
 			if (v->rapid && v->peck) { }
 			else if (v->rapid) gfx_dash(fb, lx, ly, sx, sy, pk ? COL_PICK : skip ? COL_SKIP : RGB(0x3c, 0x7c, 0xa8));
-			else gfx_line(fb, lx, ly, sx, sy, c, (done || pk) && !mini ? 2 : 1);
+			else gfx_line(fb, lx, ly, sx, sy, c, (done || pk || v->peck) && !mini ? 2 : 1);
 		}
 		if (i == 0 || abs(sx - lx) + abs(sy - ly) >= 1) { lx = sx; ly = sy; }
 	}
