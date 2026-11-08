@@ -265,14 +265,11 @@ void test_ui(void)
 	U.view.iso = U.view.saver = false;
 	ui_key(K_F4);
 	CHECK(U.view.iso && !U.view.saver);
-	for (int i = 0; i < 20; i++) { ui_key(K_XP); ui_key(K_YM); }
-	CHECK(U.view.yaw == 0 && U.view.pitch == 0);      /* X-Z side view, and no further */
-	snap("09_iso_xz_limit");
-	for (int i = 0; i < 20; i++) ui_key(K_XM);
-	CHECK(U.view.yaw == -90);
-	for (int i = 0; i < 20; i++) ui_key(K_YP);
-	CHECK(U.view.pitch == 90);
-	U.view.yaw = -30; U.view.pitch = 32;
+	/* ISO: the arrows move the view (the camera), it doesn't turn (user 2026-11-08) */
+	ui_key(K_XP); ui_key(K_XP); ui_key(K_YM);
+	CHECK(U.view.yaw == -30 && U.view.pitch == 32 && U.view.panx == -80 && U.view.pany == 40);
+	snap("09_iso_panned");
+	U.view.panx = U.view.pany = 0;
 	/* F4 cycles 2D -> ISO -> CPU saver -> 2D; an E-stop or limit brings ISO back */
 	ui_key(K_F4); CHECK(U.view.saver && !U.view.iso); snap("09b_cpu_saver");
 	ui_key(K_F4); CHECK(!U.view.saver && !U.view.iso);

@@ -31,6 +31,7 @@ static const hint_t HINTS[] = {
 	{ "probe.tip_dia", "Diameter of the probe's ball, or of the tool used to touch the edge. The edge, corner and bore macros add half of it, so the zero lands on the edge." },
 	{ "probe.clearance", "Edge and corner macros start ABOVE the work, near the edge: they go out this far, down, and search back in. Start within this distance of the edge." },
 	{ "probe.depth", "Edge and corner macros go this far down from the start height before they search sideways: below the top of the work, above the table and clamps." },
+	{ "probe.dir_radius", "Run page, jog pane, F5 + a direction probes that way and then asks the value of the touch point. A value on the side you came from is taken as the tool radius and offered again (with the right sign) next time; Z always starts at 0." },
 	{ "gcode.block_delete", "On: lines that start with / are skipped (the block delete switch). Off: they run like any other line." },
 	{ "gcode.default_feed", "The feed used for G1/G2/G3 moves when the program never set an F word." },
 	{ "pendant.on", "Is an MPG pendant connected? Off: the wheel, dead-man and axis switch are ignored (its E-stop too)." },

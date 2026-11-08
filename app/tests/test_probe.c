@@ -2,6 +2,7 @@
  * machine (a block of material: X 100-300, Y 50-150, top at Z -50; a bore for the centre
  * macro), and the package's probe macros end to end. */
 #include <stdio.h>
+#include <stdlib.h>
 #include <string.h>
 #include <math.h>
 #include "t.h"
@@ -9,6 +10,8 @@
 #include "core/macro.h"
 #include "sim/fpga_sim.h"
 #include "hal/fpga_regs.h"
+#include "ui/ui.h"
+void macros_scan(void);
 
 static bool load_text(const char *src)
 {
@@ -51,6 +54,182 @@ static void go(double x, double y, double z)
 	snprintf(b, sizeof b, "G90 G53 G0 Z%.3f\nG53 G0 X%.3f Y%.3f\nM30\n", fmax(z, -40), x, y);
 	run(b);
 	if (z < -40) { snprintf(b, sizeof b, "G90 G53 G1 Z%.3f F300\nM30\n", z); run(b); }
+}
+
+static void psnap(const char *name)
+{
+	static fb_t fb;
+	if (!fb.px) { fb.w = SCR_W; fb.h = SCR_H; fb.px = calloc((size_t)SCR_W * SCR_H, 2); }
+	ui_render(&fb);
+	char path[128];
+	snprintf(path, sizeof path, "snapshots/%s.ppm", name);
+	FILE *f = fopen(path, "wb");
+	if (!f) return;
+	fprintf(f, "P6\n%d %d\n255\n", SCR_W, SCR_H);
+	for (int i = 0; i < SCR_W * SCR_H; i++) {
+		uint16_t v = fb.px[i];
+		unsigned char c[3] = { (unsigned char)((v >> 8) & 0xF8), (unsigned char)((v >> 3) & 0xFC), (unsigned char)((v << 3) & 0xF8) };
+		fwrite(c, 1, 3, f);
+	}
+	fclose(f);
+}
+
+/* the value the digit editor holds */
+static double ed_value(void)
+{
+	char s[24];
+	int k = 0;
+	for (int i = 0; i < U.ed.n; i++) { if (i == U.ed.nint) s[k++] = '.'; s[k++] = U.ed.d[i]; }
+	s[k] = 0;
+	return (U.ed.neg ? -1 : 1) * atof(s);
+}
+
+/* user 2026-11-08: the Run page's third pane (the DRO) jogs with the arrows while no program
+ * runs; F4 Zero axis (0, then the tool radius), F5 probe in a direction (then the value of
+ * the touch point, the radius remembered) and macros on F1-F4 / F6, F6 the outputs */
+static void test_jog_pane(void)
+{
+	SUITE("Run page: the jog pane (jog, zero axis, directional probe, macro keys, outputs)");
+	memset(WD.wcs[0].off, 0, sizeof WD.wcs[0].off); WD.active = 0;
+	WD.loaded_tool = 1; WD.tool[0].dia = 6;
+	SET.probe_dir_r = 0;
+	ui_init();
+	U.screen = SCR_RUN; U.pane[SCR_RUN] = 0;
+	ui_key(K_TAB); ui_key(K_TAB);
+	CHECK(ui_pane() == 2 && run_jog_pane());
+	psnap("50_run_jog_pane");
+	/* the arrows jog, the step as on the Jog page */
+	go(80, 100, -55);
+	U.step = 2;                                              /* 1 mm */
+	ui_key(K_XP); fx_until_idle(5000);
+	CHECK_NEAR(C.mo.pos[AX_X], 81, 1e-6);
+	/* F4 Zero axis: a direction = 0, the same again = minus the direction times the tool radius */
+	ui_key(K_F4);
+	CHECK(U.rjmode == 1);
+	ui_key(K_XP); CHECK_NEAR(WD.wcs[0].off[AX_X], 81, 1e-9);
+	ui_key(K_XP); CHECK_NEAR(WD.wcs[0].off[AX_X], 84, 1e-9);   /* X here = -3 */
+	ui_key(K_XP); CHECK_NEAR(WD.wcs[0].off[AX_X], 81, 1e-9);   /* and 0 again */
+	ui_key(K_ENTER); CHECK_NEAR(WD.wcs[0].off[AX_Z], C.mo.pos[AX_Z], 1e-9);   /* Z: always 0 */
+	CHECK_NEAR(C.mo.pos[AX_X], 81, 1e-6);                      /* nothing moved */
+	ui_key(K_F4); CHECK(U.rjmode == 0);
+	/* F5 + X+: touches the block's left side (X 100), then asks the value of that point */
+	memset(WD.wcs[0].off, 0, sizeof WD.wcs[0].off);
+	ui_key(K_F5); CHECK(U.rjmode == 2);
+	ui_key(K_XP);
+	CHECK(U.dp.on && C.macro_on);
+	fx_until_idle(60000);
+	run_probe_poll();
+	CHECK(!C.macro_on && U.ed.on && strstr(U.ed.label, "X+") != NULL && fabs(ed_value()) < 1e-9);
+	CHECK(C.probe_last.hit && fabs(C.probe_last.at[AX_X] - 100) < 0.05);
+	CHECK(ui_pane() == 2 && U.rjmode == 2);                    /* back in the jog pane */
+	U.ed.on = false; U.ed.ok(-3, U.ed.ctx);                    /* the tool's centre: 3 mm before the edge */
+	CHECK_NEAR(WD.wcs[0].off[AX_X], C.probe_last.at[AX_X] + 3, 1e-9);
+	CHECK_NEAR(SET.probe_dir_r, 3, 1e-9);                      /* remembered as the radius */
+	/* the other way: the radius again, with its sign */
+	go(320, 100, -55);
+	ui_key(K_XM); fx_until_idle(60000); run_probe_poll();
+	CHECK(U.ed.on && strstr(U.ed.label, "X-") && fabs(ed_value() - 3) < 1e-9);
+	CHECK(fabs(C.probe_last.at[AX_X] - 300) < 0.05);
+	U.ed.on = false; U.ed.ok(5, U.ed.ctx);                     /* came from + side: +5 is a radius */
+	CHECK_NEAR(SET.probe_dir_r, 5, 1e-9);
+	CHECK_NEAR(WD.wcs[0].off[AX_X], C.probe_last.at[AX_X] - 5, 1e-9);
+	ui_key(K_XM); fx_until_idle(60000); run_probe_poll();
+	CHECK(U.ed.on && fabs(ed_value() - 5) < 1e-9);
+	U.ed.on = false; U.ed.ok(-2, U.ed.ctx);                    /* a value past the edge: not a radius */
+	CHECK_NEAR(SET.probe_dir_r, 0, 1e-9);
+	ui_key(K_XM); fx_until_idle(60000); run_probe_poll();    /* (still beside it) */
+	CHECK(U.ed.on && fabs(ed_value()) < 1e-9);                 /* so 0 next time */
+	U.ed.on = false;
+	/* Z-: from above, always 0 */
+	SET.probe_dir_r = 4;
+	go(200, 100, -45);
+	ui_key(K_ENTER); fx_until_idle(60000); run_probe_poll();
+	CHECK(U.ed.on && strstr(U.ed.label, "Z-") && fabs(ed_value()) < 1e-9 && fabs(C.probe_last.at[AX_Z] + 50) < 0.05);
+	U.ed.on = false; U.ed.ok(0, U.ed.ctx);
+	CHECK_NEAR(WD.wcs[0].off[AX_Z], C.probe_last.at[AX_Z], 1e-9);
+	CHECK_NEAR(SET.probe_dir_r, 4, 1e-9);                      /* Z leaves the radius alone */
+	/* Z+: no probe */
+	C.msg[0] = 0;
+	ui_key(K_CANCEL); CHECK(!C.macro_on && strstr(C.msg, "Z+") != NULL);
+	/* macros on keys: the Macros page's F2 puts the selected one on the next key */
+	memset(macro_keys, 0, sizeof macro_keys);
+	U.screen = SCR_MACROS; macros_scan();
+	{
+		static macro_t ml[MACRO_MAX];
+		int n = macro_scan(ml, MACRO_MAX), want = -1;
+		for (int i = 0; i < n; i++) if (!strcmp(ml[i].name, "Probe Z-")) want = i;
+		CHECK(want >= 0 && ml[want].builtin);
+		U.macro = want;
+	}
+	ui_key(K_F2);
+	CHECK(!strcmp(macro_keys[0], "Probe Z-"));
+	ui_key(K_F2); ui_key(K_F2); ui_key(K_F2); ui_key(K_F2);   /* F2, F3, F4, F6 */
+	CHECK(!macro_keys[0][0] && !strcmp(macro_keys[4], "Probe Z-"));
+	memset(macro_keys, 0, sizeof macro_keys);
+	macro_keys_load();                                         /* kept */
+	CHECK(!strcmp(macro_keys[4], "Probe Z-") && macro_key_of("probe z-") == 4);
+	/* ... and F5 + F6 on the Run page runs it at once (no value asked: it is a macro) */
+	U.screen = SCR_RUN; U.pane[SCR_RUN] = 2; U.rjmode = 2;
+	go(200, 100, -45);
+	psnap("51_run_probe_macros");
+	uint32_t seq = C.probe_seq;
+	ui_key(K_F6);
+	CHECK(C.macro_on && (C.m == M_RUN || C.m == M_PROBING));
+	fx_until_idle(60000); run_probe_poll();
+	CHECK(C.probe_seq == seq + 2 && C.probe_last.hit && !U.ed.on && !C.macro_on);   /* search, then the slow touch */
+	memset(macro_keys, 0, sizeof macro_keys); macro_keys_save();
+	/* F6 Outputs: OUT1 spindle (F6), OUT2 coolant, OUT3 free ("OUT3") */
+	SET.out_spindle = 1; SET.out_flood = 2; SET.out_aux = 0; SET.out_enable = 0;
+	U.rjmode = 0;
+	ui_key(K_F6); CHECK(U.rjmode == 3);
+	psnap("52_run_outputs");
+	ui_key(K_F2); fx_run(20);
+	CHECK(C.out_manual == 4 && (C.fp.outputs & 4));
+	ui_key(K_F1); fx_run(20);
+	CHECK((C.coolant & 1) && (C.fp.outputs & 2));
+	ui_key(K_F6); fx_run(20);
+	CHECK(C.spindle && (C.fp.outputs & 1));
+	ui_key(K_F1); ui_key(K_F2); ui_key(K_F6); fx_run(20);
+	CHECK(!C.coolant && !C.out_manual && !C.spindle && !(C.fp.outputs & 7));
+	ui_key(K_F2); act(C_ESTOP_IN, NULL, SRC_MACHINE); fx_run(20);   /* an E-stop drops them */
+	CHECK(!C.out_manual);
+	act(C_ESTOP_OUT, NULL, SRC_MACHINE); act(C_DRIVES_ON, NULL, SRC_PANEL); fx_run(20);
+	ui_key(K_F5); CHECK(U.rjmode == 0);
+	/* not while a program runs: Tab skips the pane, and a start leaves it */
+	U.pane[SCR_RUN] = 1;
+	{
+		const char *pr = "G21 G90\nG0 X150 Y20\nG0 X80\nM30\n";
+		arg_t a = { .path = "p.nc", .text = pr, .len = strlen(pr) };
+		act(C_LOAD, &a, SRC_PANEL);
+		act(C_START, NULL, SRC_PANEL);
+		CHECK(C.m == M_RUN && !run_jog_allowed());
+		ui_key(K_TAB);
+		CHECK(ui_pane() == 0);
+		fx_until_idle(60000);
+	}
+	ui_key(K_TAB); ui_key(K_TAB);
+	CHECK(ui_pane() == 2);
+	U.pane[SCR_RUN] = 0; U.rjmode = 0;
+	/* the view: G83 pecks numbered 1, 2, ... (each its own colour in the wireframe) */
+	{
+		const char *pr = "G21 G90\nG0 Z5\nG98 G83 X10 Y10 Z-6 R1 Q2 F100\nG80\nM30\n";
+		arg_t a = { .path = "peck.nc", .text = pr, .len = strlen(pr) };
+		act(C_LOAD, &a, SRC_PANEL);
+		int feeds = 0, last = 0; bool order = true;
+		for (int i = 0; i < C.prog.npv; i++) {
+			const pv_t *v = &C.prog.pv[i];
+			if (v->peck && !v->rapid) { feeds++; if (v->peck != last + 1) order = false; last = v->peck; }
+		}
+		printf("  G83 to Z-6 from R1, Q2: %d peck feeds\n", feeds);
+		CHECK(feeds == 4 && order);                          /* -1, -3, -5, -6 */
+		memset(WD.wcs[0].off, 0, sizeof WD.wcs[0].off);
+		const char *p2 = "G21 G90\nG0 Z5\nG98 G83 X10 Y10 Z-6 R1 Q2 F100\nX30 Z-9\nG80\nG0 X0 Y0\nG1 Z-1 F200\nG1 X40\nY20\nX0\nY0\nG0 Z5\nM30\n";
+		arg_t a2 = { .path = "peck2.nc", .text = p2, .len = strlen(p2) };
+		act(C_LOAD, &a2, SRC_PANEL);
+		U.screen = SCR_RUN; U.pane[SCR_RUN] = 0; U.view.iso = true; U.view.saver = false; U.view.zoom = 1; U.view.panx = U.view.pany = 0;
+		psnap("53_peck_iso");
+		U.view.iso = false; U.view.zoom = 1;
+	}
 }
 
 void test_probe(void)
@@ -270,7 +449,7 @@ void test_probe(void)
 		static macro_t ml[MACRO_MAX];
 		int nm = macro_scan(ml, MACRO_MAX), np = 0;
 		for (int k = 0; k < nm; k++) np += !strncmp(ml[k].name, "Probe", 5);
-		CHECK(np == 10);
+		CHECK(np == 15);                                    /* 10 in the package, 5 built in (X+ X- Y+ Y- Z-) */
 		/* every one loads (placeholders, expressions, labels) */
 		for (int k = 0; k < nm; k++) {
 			if (strncmp(ml[k].name, "Probe", 5)) continue;
@@ -326,5 +505,6 @@ void test_probe(void)
 	CHECK_NEAR(WD.wcs[0].off[AX_X], 200, 0.01); CHECK_NEAR(WD.wcs[0].off[AX_Y], 100, 0.01);
 	CHECK(SIM.crashes == 0);
 	SIM.bore_on = false; SIM.box_on = true;
+	test_jog_pane();
 	macro_dir_sys[0] = 0;
 }

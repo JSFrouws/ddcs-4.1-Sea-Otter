@@ -47,6 +47,8 @@ typedef struct {
 	bool lim_active[NAXES];
 	int lim_dir[NAXES];            /* per axis: 0 free, +1/-1 tripped moving that way, 2 = active, direction unknown */
 	bool spindle; double rpm; int coolant;
+	uint8_t out_manual;            /* OUT1..3 switched by hand (Run, jog pane, F6 Outputs): the ones with no function */
+	uint32_t probe_seq;            /* +1 for every probe result (probe_last) */
 	int armed, run_mode;
 	program_t prog;
 	gc_t gc; bool feeding;

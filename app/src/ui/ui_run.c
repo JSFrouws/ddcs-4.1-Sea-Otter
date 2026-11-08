@@ -4,6 +4,7 @@
 #include <string.h>
 #include "ui.h"
 #include "../core/estimate.h"
+#include "../core/macro.h"
 
 static const char *const ARMED[] = { "Run", "TryCut", "Simulate" };
 
@@ -84,10 +85,16 @@ void run_render(fb_t *fb)
 	int top = BODY_Y + ui_banner_h() + 8, bot = SCR_H - SK_H - 8, h = bot - top;
 	/* DRO + overrides */
 	int x = 8, w = 290;
-	gfx_panel(fb, x, top, w, h, false);
+	bool jp = ui_pane() == 2;                              /* the jog pane: the arrows jog / zero / probe */
+	gfx_panel(fb, x, top, w, h, jp);
 	char b[160];
-	snprintf(b, sizeof b, "G%d WORK  ·  MACHINE", 54 + WD.active);
-	gfx_text(fb, &font_12, x + 10, top + 6, COL_DIM, b);
+	if (!jp) snprintf(b, sizeof b, "G%d WORK  ·  MACHINE", 54 + WD.active);
+	else if (U.rjmode == 1) snprintf(b, sizeof b, "ZERO: A DIRECTION = 0, AGAIN = TOOL R");
+	else if (U.rjmode == 2) snprintf(b, sizeof b, "PROBE: A DIRECTION · F-KEYS: MACROS");
+	else if (U.rjmode == 3) snprintf(b, sizeof b, "OUTPUTS: F1-F4 · SPINDLE F6 · JOG");
+	else if (JOG_STEPS[U.step] > 0) snprintf(b, sizeof b, "JOG G%d  ·  STEP %g mm  ·  TAB LEAVES", 54 + WD.active, JOG_STEPS[U.step]);
+	else snprintf(b, sizeof b, "JOG G%d  ·  CONTINUOUS  ·  TAB LEAVES", 54 + WD.active);
+	gfx_text_fit(fb, &font_12, x + 10, top + 6, w - 20, jp ? (U.rjmode ? COL_AMBER : COL_CYAN) : COL_DIM, b);
 	int pick = ui_pend_axis();
 	for (int a = 0; a < NAXES; a++) {
 		if (a == pick) dro_pick(fb, x + 2, top + 24 + a * 42, w - 4, 40);
@@ -249,6 +256,152 @@ void run_goto_list(fb_t *fb)
 	if (C.prog.ngoto > n) { snprintf(b, sizeof b, "… %d more", C.prog.ngoto - n); gfx_text(fb, &font_12, x + 10, bot - 22, COL_DIM2, b); }
 }
 
+/* ---- the jog pane (Tab, third pane: the DRO), only while no program runs (user 2026-11-08):
+ * the arrows jog (step as on the Jog page); F4 Zero axis, F5 Probe + macros, F6 Outputs */
+bool run_jog_allowed(void) { return !ctl_busy() && C.m != M_TOOL; }
+bool run_jog_pane(void) { return U.screen == SCR_RUN && ui_pane() == 2; }
+
+/* the outputs a key can switch: OUT1..3 without the spindle's (that is F6) */
+enum { OR_FREE, OR_FLOOD, OR_AUX, OR_ENABLE };
+static int out_keys(int pin[3], int role[3])
+{
+	int n = 0;
+	for (int o = 1; o <= 3; o++) {
+		if (o == SET.out_spindle) continue;
+		pin[n] = o;
+		role[n] = o == SET.out_flood ? OR_FLOOD : o == SET.out_aux ? OR_AUX : o == SET.out_enable ? OR_ENABLE : OR_FREE;
+		n++;
+	}
+	return n;
+}
+
+static bool out_on(int pin, int role)
+{
+	switch (role) {
+	case OR_FLOOD: return C.coolant & 1;
+	case OR_AUX: return C.coolant & 4;
+	case OR_ENABLE: return C.m != M_OFF;
+	default: return C.out_manual >> (pin - 1) & 1;
+	}
+}
+
+static void out_toggle(int pin, int role)
+{
+	switch (role) {
+	case OR_FLOOD: act(C_COOLANT, NULL, SRC_PANEL); break;
+	case OR_AUX: C.coolant ^= 4; ctl_toast(false, "Aux (M10) %s", C.coolant & 4 ? "ON" : "OFF"); break;
+	case OR_ENABLE: ctl_toast(true, "OUT%d is the drive enable: F3 Drives on the Jog page", pin); break;
+	default: C.out_manual ^= (uint8_t)(1u << (pin - 1)); ctl_toast(false, "OUT%d %s", pin, C.out_manual >> (pin - 1) & 1 ? "ON" : "OFF"); break;
+	}
+}
+
+/* the value of the touch point, after a directional probe */
+static void dp_set(double v, int ctx)
+{
+	int ax = ctx / 2, dir = ctx % 2 ? 1 : -1;
+	if (can(C_EDIT_TABLE, NULL, SRC_PANEL)) { ctl_toast(true, "%s", can(C_EDIT_TABLE, NULL, SRC_PANEL)); return; }
+	WD.wcs[WD.active].off[ax] = C.probe_last.at[ax] - v;
+	C.touched[ax] = true;
+	workdata_save(C.wd_path);
+	if (ax != AX_Z) {                                     /* on the side it came from: the tool radius, offered again */
+		SET.probe_dir_r = v * dir < 0 ? fabs(v) : 0;
+		settings_save(C.cfg_path);
+	}
+	ctl_toast(false, "G%d %c = %.*f at the touch", 54 + WD.active, AXIS_CH[ax], SET.pos_dec, v);
+}
+
+void run_probe_poll(void)
+{
+	if (!U.dp.on || C.macro_on || ctl_busy()) return;     /* still armed or running */
+	U.dp.on = false;
+	if (U.screen == SCR_RUN) { U.pane[SCR_RUN] = 2; U.rjmode = 2; }   /* back in the jog pane */
+	if (C.probe_seq == U.dp.seq || !C.probe_last.hit) return;   /* no touch (stopped, or nothing there) */
+	int ax = U.dp.axis, dir = U.dp.dir;
+	double def = ax == AX_Z ? 0 : -dir * SET.probe_dir_r;
+	char l[64];
+	snprintf(l, sizeof l, "Probe %c%c: %c of the touch point (G%d)", AXIS_CH[ax], dir > 0 ? '+' : '-', AXIS_CH[ax], 54 + WD.active);
+	ui_editor_open(l, def, SET.pos_dec, "mm", 4, 9999, true, false, dp_set, ax * 2 + (dir > 0));
+}
+
+static void dir_probe(int ax, int dir)
+{
+	const char *path = macro_builtin_probe(ax, dir);
+	if (!path) { ctl_toast(true, ax == AX_Z ? "Z+ doesn't probe - Z- (Enter) does" : "No probing on the A axis"); return; }
+	arg_t a = { .path = path };
+	const char *w = can(C_PROBE, &a, SRC_PANEL);
+	if (w) { ctl_toast(true, "%s", w); return; }
+	if (!act(C_MACRO, &a, SRC_PANEL) || !C.macro_on) return;
+	U.dp.on = true; U.dp.axis = ax; U.dp.dir = dir; U.dp.seq = C.probe_seq;
+	if (!act(C_START, NULL, SRC_PANEL)) { U.dp.on = false; act(C_STOP, NULL, SRC_PANEL); }
+}
+
+static void key_macro(int slot)
+{
+	if (!macro_keys[slot][0]) { ctl_toast(true, "Nothing on %s - Macros page, F2 puts a macro on a key", macro_key_name(slot)); return; }
+	arg_t a = { .path = macro_keys[slot] };
+	if (!act(C_MACRO, &a, SRC_PANEL) || !C.macro_on) return;
+	act(C_START, NULL, SRC_PANEL);                        /* the key is the start: a quick way to run it */
+}
+
+/* true: the key was the jog pane's */
+static bool jog_pane_key(pkey_t k)
+{
+	int ax, dir;
+	bool jk = jog_key_axis(k, &ax, &dir);
+	int mode = U.rjmode;
+	/* F5 mode: F1-F4 and F6 are the macro keys (F5 again closes it) */
+	if (mode == 2 && ((k >= K_F1 && k <= K_F4) || k == K_F6)) { key_macro(k == K_F6 ? 4 : k - K_F1); return true; }
+	if (k == K_F4 && mode != 3) { U.rjmode = mode == 1 ? 0 : 1; C.touch_axis = -1; return true; }
+	if (k == K_F5) { U.rjmode = mode == 2 || mode == 3 ? 0 : 2; return true; }
+	if (k == K_F6 && mode != 3) { U.rjmode = 3; return true; }
+	if (mode == 3) {
+		if (k == K_F6) { act(C_SPINDLE, NULL, SRC_PANEL); return true; }
+		int pin[3], role[3], n = out_keys(pin, role);
+		if (k >= K_F1 && k <= K_F4) { if ((int)(k - K_F1) < n) out_toggle(pin[k - K_F1], role[k - K_F1]); return true; }
+	}
+	if (!jk) return false;
+	if (mode == 1) { arg_t a = { .axis = ax, .dir = dir, .kind = 1 }; act(C_TOUCHOFF, &a, SRC_PANEL); return true; }
+	if (mode == 2) { dir_probe(ax, dir); return true; }
+	if (U.synth) return true;                             /* the pendant wheel never presses a jog key */
+	arg_t a = { .axis = ax, .dir = dir };
+	a.dist = JOG_STEPS[U.step]; a.cont = a.dist == 0;
+	act(C_JOG, &a, SRC_PANEL);
+	return true;
+}
+
+static void jog_pane_sk(sk_t sk[7])
+{
+	static char sub[5][24];
+	switch (U.rjmode) {
+	case 2:
+		for (int s = 0; s < MACRO_KEYS; s++) {
+			int i = s == 4 ? 5 : s;
+			snprintf(sub[s], sizeof sub[s], "%s", macro_keys[s][0] ? "macro" : "Macros: F2");
+			sk[i] = (sk_t){ macro_keys[s][0] ? macro_keys[s] : "—", sub[s], macro_keys[s][0] ? 0 : COL_DIM2 };
+		}
+		sk[4] = (sk_t){ "Probe·Macro", "on · F5 = done", COL_AMBER };
+		return;
+	case 3: {
+		static const char *const RN[] = { "", "Coolant", "Aux M10", "Drives" };
+		static char lab[3][12];
+		int pin[3], role[3], n = out_keys(pin, role);
+		for (int i = 0; i < 4; i++) sk[i] = (sk_t){ "—", "" };
+		for (int i = 0; i < n; i++) {
+			if (role[i] == OR_FREE) snprintf(lab[i], sizeof lab[i], "OUT%d", pin[i]); else snprintf(lab[i], sizeof lab[i], "%s", RN[role[i]]);
+			bool on = out_on(pin[i], role[i]);
+			sk[i] = (sk_t){ lab[i], role[i] == OR_ENABLE ? "drive enable" : on ? "on" : "off", role[i] == OR_ENABLE ? COL_DIM2 : on ? COL_GREEN : 0 };
+		}
+		sk[4] = (sk_t){ "Outputs", "on · F5 = done", COL_AMBER };
+		sk[5] = (sk_t){ "Spindle", C.spindle ? "on" : "off", C.spindle ? COL_GREEN : 0 };
+		return;
+	}
+	default:
+		sk[3] = (sk_t){ "Zero axis", U.rjmode == 1 ? "on · F4 = done" : "then a direction", U.rjmode == 1 ? COL_AMBER : 0 };
+		sk[4] = (sk_t){ "Probe·Macro", "then a key" };
+		sk[5] = (sk_t){ "Outputs", "F1-F3, spindle" };
+	}
+}
+
 void run_sk(sk_t sk[7])
 {
 	if (U.shift) {                                       /* ALT: the second functions (amber) */
@@ -276,6 +429,7 @@ void run_sk(sk_t sk[7])
 	sk[3] = (sk_t){ "View", U.view.saver ? "G-code" : U.view.iso ? "ISO" : "2D plan" };
 	sk[4] = (sk_t){ "TryCut", s5 };
 	sk[5] = (sk_t){ "Spindle", C.spindle ? "on" : "off" };
+	if (ui_pane() == 2) jog_pane_sk(sk);
 }
 
 void run_key(pkey_t k, bool sh)
@@ -315,6 +469,7 @@ void run_key(pkey_t k, bool sh)
 			U.screen = SCR_JOG; U.pane[SCR_JOG] = 0; U.shift = true; return;
 		}
 	}
+	if (ui_pane() == 2 && jog_pane_key(k)) return;
 	switch (k) {
 	case K_F1: act(C_START, NULL, SRC_PANEL); return;
 	case K_F2: act(C_PAUSE, NULL, SRC_PANEL); return;
@@ -337,6 +492,7 @@ void run_key(pkey_t k, bool sh)
 	case K_F6: act(C_SPINDLE, NULL, SRC_PANEL); return;
 	default: break;
 	}
+	if (ui_pane() == 2) return;
 	if (ui_pane() == 0) {
 		if (k == K_SEL && C.agent.on) {                    /* acknowledge the agent's next operator step */
 			for (int i = 0; i < C.agent.n; i++)

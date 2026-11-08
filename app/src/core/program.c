@@ -15,7 +15,7 @@ void program_free(program_t *p)
 }
 
 /* m = machine position, wcs = the WCS the move went through: stored in its work coordinates */
-static void add_pv(program_t *p, const double m[NAXES], int wcs, int line, bool rapid, bool force)
+static void add_pv(program_t *p, const double m[NAXES], int wcs, int line, bool rapid, bool force, int peck)
 {
 	if (!p->pv) return;
 	const double *off = WD.wcs[wcs].off;
@@ -27,7 +27,7 @@ static void add_pv(program_t *p, const double m[NAXES], int wcs, int line, bool 
 	}
 	pv_t *v = &p->pv[p->npv++];
 	v->x = (float)(m[0] - off[0]); v->y = (float)(m[1] - off[1]); v->z = (float)(m[2] - off[2]);
-	v->line = line; v->rapid = rapid; v->wcs = (uint8_t)wcs;
+	v->line = line; v->rapid = rapid; v->wcs = (uint8_t)wcs; v->peck = (uint8_t)(peck > 255 ? 255 : peck);
 }
 
 int program_load_text(program_t *p, const char *name, const char *text, size_t len)
@@ -58,7 +58,7 @@ int program_load_text(program_t *p, const char *name, const char *text, size_t l
 	double last[NAXES];
 	memcpy(last, start, sizeof last);
 	p->pv_wcs0 = -1;
-	add_pv(p, last, WD.active, 0, true, true);
+	add_pv(p, last, WD.active, 0, true, true, 0);
 	for (int a = 0; a < 3; a++) { p->lo[a] = 1e30f; p->hi[a] = -1e30f; p->mlo[a] = 1e30f; p->mhi[a] = -1e30f; }
 	int r;
 	/* retracts: a rapid move up to a Z (work) - counted per height, the lines kept */
@@ -90,7 +90,10 @@ int program_load_text(program_t *p, const char *name, const char *text, size_t l
 		double tip[NAXES];
 		memcpy(tip, op.end, sizeof tip);
 		tip[AX_Z] -= g.tlo;
-		add_pv(p, tip, g.wcs, op.line, op.rapid, !op.arc);
+		/* a peck of a G73 / G83 hole: numbered, so the view can colour each one (user 2026-11-08) */
+		int peck = g.hole.on && (g.cycle == 73 || g.cycle == 83) && g.cy_q > 0 ? g.hole.n : 0;
+		if (!peck && op.rapid && p->pv && p->npv && p->pv[p->npv - 1].peck) peck = p->pv[p->npv - 1].peck;   /* the way out of the hole too */
+		add_pv(p, tip, g.wcs, op.line, op.rapid, !op.arc, peck);
 		for (int a = 0; a < 3; a++) {                       /* every move's end point */
 			float w = (float)(op.end[a] - off[a]);
 			if (w < p->mlo[a]) p->mlo[a] = w;

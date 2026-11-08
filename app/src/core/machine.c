@@ -239,7 +239,7 @@ static mstate_t next_state(cmd_t c, mstate_t f)
 
 static double sim_saved_pos[NAXES];
 
-static void all_off(void) { C.spindle = false; C.coolant = 0; }
+static void all_off(void) { C.spindle = false; C.coolant = 0; C.out_manual = 0; }
 
 /* no tool change in progress any more (program started, stopped, finished, E-stop, limit) */
 static void tc_clear(void)
@@ -477,8 +477,21 @@ static void effect(cmd_t c, const arg_t *a, mstate_t from, src_t src)
 		if (a->dist || a->cont) C.mo.last_dir[a->axis] = a->dir;
 		break;
 	case C_TOUCHOFF: {
-		bool edge = (a->axis == AX_X || a->axis == AX_Y) && SET.edge_dia > 0;
 		bool again = C.touch_axis == a->axis && C.touch_dir == a->dir;
+		if (a->kind == 1) {                              /* Run, jog pane, F4 Zero axis (user 2026-11-08): 0 first, */
+			double R = WD.loaded_tool >= 1 && WD.loaded_tool <= NTOOLS ? WD.tool[WD.loaded_tool - 1].dia / 2 : 0;   /* the same key again: the tool's radius */
+			bool side = again && (a->axis == AX_X || a->axis == AX_Y);
+			double target = side ? -a->dir * R : 0;
+			w->off[a->axis] = C.mo.pos[a->axis] - target;
+			C.touched[a->axis] = true;
+			C.touch_axis = side ? -1 : a->axis; C.touch_dir = a->dir;
+			if (side && R <= 0) ctl_toast(true, "%c = 0: T%d has no diameter (Tools)", AXIS_CH[a->axis], WD.loaded_tool);
+			else ctl_toast(false, "G%d %c = %.*f%s", 54 + WD.active, AXIS_CH[a->axis], SET.pos_dec, target,
+				side ? " (tool radius)" : a->axis <= AX_Y ? " - same key again: the tool radius" : "");
+			workdata_save(C.wd_path);
+			break;
+		}
+		bool edge = (a->axis == AX_X || a->axis == AX_Y) && SET.edge_dia > 0;
 		double target = (!edge || again) ? 0 : -a->dir * SET.edge_dia / 2;
 		w->off[a->axis] = C.mo.pos[a->axis] - target;
 		C.touched[a->axis] = true;

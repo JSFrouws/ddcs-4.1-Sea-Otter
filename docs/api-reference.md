@@ -230,8 +230,12 @@ in the FPGA. Rendering a full trace takes a while: don't fetch it mid-test.
 |---|---|---|---|
 | POST | `jog` | `{"axis":"X","dist":-0.5}` | Relative jog in mm (negative = minus direction), at the jog feed. A jog past a soft/bench limit is shortened to end exactly on it (decelerating into it). Refused while running, when already at the limit that way, or into a tripped limit switch |
 | POST | `move/gotozero` | – or `{"zOnly":true}` | Z up to safe height, then X Y to the active work zero. `zOnly`: Z up only (*Safe Z*). `run/pause` holds it (state HOLD), `run/start` continues, `machine/stop` ends it |
-| POST | `move/macro` | `{"macro":"Park"}` | Arm a macro (by its name or its file name, see `GET macros`) and start it: same rules as `run/start` — **202** with the panel countdown, **403** if remote START is off. While it runs, `run/pause`, `run/start` and `run/stop` / `machine/stop` act on it; afterwards the loaded program is back. **409** e.g. `"Park: home first"` for a `(needs: homed)` macro; **400** if the file has an error (`detail`) |
-| GET | `macros` | – | The macro files found: `{"armed":"","macros":[{"name":"Park","info":"…","file":"/ddcsv4/macro-park.nc","needsHomed":true,"source":"package"},…]}` — `source` `package` (app folder) or `share` (CNCDISK `macros` folder) |
+| POST | `move/macro` | `{"macro":"Park"}` or `{"key":"F1"}` | Arm a macro (by its name or its file name, see `GET macros`, or the macro on a key) and start it: same rules as `run/start` — **202** with the panel countdown, **403** if remote START is off. While it runs, `run/pause`, `run/start` and `run/stop` / `machine/stop` act on it; afterwards the loaded program is back. **409** e.g. `"Park: home first"` for a `(needs: homed)` macro; **400** if the file has an error (`detail`), or the key has no macro |
+| GET | `macros` | – | The macros found: `{"armed":"","macros":[{"name":"Park","info":"…","file":"/ddcsv4/macro-park.nc","needsHomed":true,"source":"package","key":"F1"},…],"keys":{"F1":"Park","F2":"","F3":"","F4":"","F6":"Probe Z-"},"shareFolder":true}` — `source` `package` (app folder), `share` (CNCDISK `macros` folder) or `builtin` (Probe X+ X- Y+ Y- Z-, `file` `builtin:probe-x+` …); `key` = the key it is on (Run page, jog pane, F5 + that key), `keys` = all five |
+| GET | `macros/file?name=…` | – | A macro's text as written (`text/plain`, `{placeholders}` not filled in). `name` = its name or file name, URL-encoded (`Probe%20Z-`); **404** if there is none |
+| POST / PUT | `macros/file?name=…` | the G-code (raw body, up to 64 kB) | Write a macro into the CNCDISK `macros` folder: an existing one there is replaced, a new name becomes a file (`name`, `.nc` added). **409** for a package or built-in macro (read-only: save a copy under another name) or without that folder. Permission `api.programs` |
+| DELETE | `macros/file?name=…` | – | Delete one of your own macros (the `macros` folder only); its key is cleared. Permission `api.programs` |
+| POST | `macros/keys` | `{"F1":"Park","F6":""}` (any subset; `""` clears) | Put macros on keys F1 F2 F3 F4 F6. A macro is on one key at most (it moves). **404** for a name that isn't a macro. Kept per machine. Permission `api.programs` |
 
 ## Work offsets
 
@@ -337,7 +341,7 @@ posted. 400 `need text` / `too_long`; 403 with `api.panel` off.
 | Tools table · tool in the spindle | `tools/T1…T12` · `tools/loaded` · `GET tools` |
 | Files: list, load | `GET programs` · `program/load` · `program/upload` (send a new one) |
 | Program listing | `GET program` · `GET program/lines` |
-| Macros: pick and run | `GET macros` · `move/macro` |
+| Macros: pick, run, read, write, put on keys | `GET macros` · `move/macro` · `macros/file` · `macros/keys` |
 | Tool change: back to the program | `run/start` (twice) |
 | Settings: every value · defaults | `GET`/`PUT settings` · `settings/defaults` (except `api.*`, panel only) |
 | I/O overview | `GET status` (`inputs`, `pendant`, outputs via `spindle` / `coolant`), `panel/screen {"screen":"io"}` |
@@ -405,6 +409,7 @@ only be changed on the panel. Answer: `{"ok":true,"changed":2}`.
 | `probe.tip_dia` | Probe | Probe tip / tool diameter | mm | 0–50 (0) | yes |
 | `probe.clearance` | Probe | Edge and corner macros: out beside the edge | mm | 1–100 (10) | yes |
 | `probe.depth` | Probe | Edge and corner macros: down below the top | mm | 0.5–100 (5) | yes |
+| `probe.dir_radius` | Probe | Directional probe: radius last entered (Run page, jog pane, F5 + a direction offers it again) | mm | 0–50 (0) | yes |
 | `pendant.on` | Pendant | MPG pendant fitted (optional) |  | on/off |  |
 | `pendant.quick_ms` | Pendant | Quick press = Enter, shorter than | ms | whole number, 100 to 1500 |  |
 | `pendant.wheel_div` | Pendant | Counts per wheel detent |  | whole number, 1 to 8 |  |

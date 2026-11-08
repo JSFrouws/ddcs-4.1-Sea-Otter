@@ -44,6 +44,9 @@ typedef struct {
 	bool held; uint64_t held_t; int held_counts, wheel_rem;
 	int32_t wheel_total;
 	uint32_t keys_raw;                   /* panel keys held right now, bit = pkey_t (I/O screen) */                 /* raw wheel counts since start (I/O screen, API) */
+	/* Run page, third pane (the DRO): jog with the arrows; F4 zero, F5 probe + macros, F6 outputs */
+	int rjmode;                          /* 0 jog, 1 zero axis, 2 probe + macros, 3 outputs */
+	struct { bool on, ask; int axis, dir; uint32_t seq; } dp;   /* a directional probe on its way / its value asked */
 	uint64_t last_render;
 	bool dirty;
 } ui_t;
@@ -104,6 +107,10 @@ void custom_render(fb_t *fb); void custom_key(pkey_t k, bool sh); void custom_sk
 bool custom_owns(pkey_t k);  /* Custom moves takes Tab / Shift / Mode (its step keys) */
 bool custom_own_keys(void);  /* its six step buttons take the side keys (no standard hints) */
 void run_goto_list(fb_t *fb);
+bool jog_key_axis(pkey_t k, int *axis, int *dir);   /* X- X+ Y+ Y- Cancel(Z+) Enter(Z-) Select(A+) Modify(A-) */
+bool run_jog_allowed(void);  /* the Run page's jog pane: only while no program runs */
+bool run_jog_pane(void);     /* on the Run page, in its jog pane */
+void run_probe_poll(void);   /* a directional probe done: ask the value of the touch point */
 bool ui_edit_modal(void);                           /* an edit dialog is up: the pendant never jogs */
 int ui_pend_axis(void);
 /* not running: the line picked in the listing (scrolled to, or the resume point); -1 = none.

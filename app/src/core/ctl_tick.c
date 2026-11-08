@@ -185,6 +185,7 @@ void ctl_init(bus_t *bus, bool sim, const char *cfg_path, const char *wd_path)
 	memset(&C, 0, sizeof C);
 	C.sim = sim; C.cfg_path = cfg_path; C.wd_path = wd_path;
 	C.probe_block.axis = -1;
+	macro_keys_load();
 	settings_defaults(&SET);
 	settings_load(cfg_path);
 	workdata_defaults(&WD);
@@ -508,7 +509,7 @@ static void probe_finish(void)
 	memcpy(at, hit ? C.probe.at : C.mo.pos, sizeof at);
 	gc_probe_done(&C.gc, at, hit);
 	memcpy(C.gc.pos, C.mo.pos, sizeof C.gc.pos);        /* the next move starts where it really is */
-	C.probe_last.valid = true; C.probe_last.hit = hit;
+	C.probe_last.valid = true; C.probe_last.hit = hit; C.probe_seq++;
 	memcpy(C.probe_last.at, at, sizeof at);
 	char where[48];
 	probe_where(where, sizeof where, at);
@@ -621,6 +622,7 @@ static void outputs(void)
 	if (C.spindle && SET.out_spindle) m |= (uint8_t)(1u << (SET.out_spindle - 1));
 	if ((C.coolant & 1) && SET.out_flood) m |= (uint8_t)(1u << (SET.out_flood - 1));
 	if ((C.coolant & 4) && SET.out_aux) m |= (uint8_t)(1u << (SET.out_aux - 1));
+	m |= C.out_manual & 7;
 	/* drive enable: one output for every axis. The outputs sink to COM- when on, so "low"
 	 * while the drives are on = output on (docs/fpga-outputs.md: 1 = on, ~24 V COM+ -> OUT) */
 	if (SET.out_enable) {

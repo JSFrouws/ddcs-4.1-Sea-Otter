@@ -374,6 +374,70 @@ static const void *frame_encoded(size_t *len, const char **enc)
 	return raw ? (const void *)DSP->front : (const void *)buf;
 }
 
+/* %XX in a query value ('+' stays a plus: "Probe X+") */
+static void url_decode(char *s)
+{
+	char *o = s;
+	for (; *s; s++) {
+		if (*s == '%' && isxdigit((unsigned char)s[1]) && isxdigit((unsigned char)s[2])) { char h[3] = { s[1], s[2], 0 }; *o++ = (char)strtol(h, NULL, 16); s += 2; }
+		else *o++ = *s;
+	}
+	*o = 0;
+}
+
+/* macros/file?name=...: GET the text (raw, {placeholders} as written), POST / PUT the body
+ * as the file (into the CNCDISK "macros" folder), DELETE it (that folder only). The package's
+ * and the built-in macros can be read but not changed: save a copy under another name */
+static void macro_file(const http_req_t *q, http_resp_t *r, bool post, bool del)
+{
+	char nm[160];
+	if (!qarg(q->query, "name", nm, sizeof nm) || !nm[0]) { resp_text(r, 400, "application/json", "{\"error\":\"need ?name= (a macro name or file name)\"}"); return; }
+	url_decode(nm);
+	macro_t m;
+	bool found = macro_find(nm, &m) == 0;
+	if (!post && !del) {
+		if (!found) { resp_text(r, 404, "application/json", "{\"error\":\"no such macro\"}"); return; }
+		const char *bt = macro_builtin_text(m.path);
+		if (bt) { resp_text(r, 200, "text/plain; charset=utf-8", "%s", bt); return; }
+		FILE *f = fopen(m.path, "rb");
+		if (!f) { resp_text(r, 500, "application/json", "{\"error\":\"cannot read\"}"); return; }
+		char *t = malloc(65536);
+		size_t n = t ? fread(t, 1, 65536, f) : 0;
+		fclose(f);
+		r->body = t; r->len = n; r->status = t ? 200 : 500; r->type = "text/plain; charset=utf-8";
+		return;
+	}
+	if (!allowed(r, SET.api_programs, "Macros", "api.programs")) return;
+	if (!macro_dir_user[0]) { resp_text(r, 409, "application/json", "{\"error\":\"no macros folder on this controller\"}"); return; }
+	if (found && !m.user) { resp_text(r, 409, "application/json", "{\"error\":\"%s macro: read-only, save a copy under another name\"}", m.builtin ? "a built-in" : "a package"); return; }
+	char path[420];
+	if (found) snprintf(path, sizeof path, "%s", m.path);
+	else {                                                /* a new file: the name as a file name, .nc */
+		char fn[160];
+		size_t i = 0;
+		const char *s = strrchr(nm, '/') ? strrchr(nm, '/') + 1 : nm;
+		for (; *s && i + 4 < sizeof fn; s++) fn[i++] = isalnum((unsigned char)*s) || *s == '-' || *s == '_' || *s == '.' ? *s : '-';
+		fn[i] = 0;
+		size_t l = strlen(fn);
+		if (l < 3 || strcasecmp(fn + l - 3, ".nc")) strcat(fn, ".nc");
+		snprintf(path, sizeof path, "%.250s/%.160s", macro_dir_user, fn);
+	}
+	if (del) {
+		if (!found) { resp_text(r, 404, "application/json", "{\"error\":\"no such macro\"}"); return; }
+		if (remove(path)) { resp_text(r, 500, "application/json", "{\"error\":\"cannot delete\"}"); return; }
+		int s = macro_key_of(m.name);
+		if (s >= 0) { macro_keys[s][0] = 0; macro_keys_save(); }
+		resp_text(r, 200, "application/json", "{\"ok\":true}");
+		return;
+	}
+	if (!q->body_len || q->body_len > 65000) { resp_text(r, 400, "application/json", "{\"error\":\"the body is the macro's G-code (1 byte - 64 kB)\"}"); return; }
+	FILE *f = fopen(path, "wb");
+	if (!f || fwrite(q->body, 1, q->body_len, f) != q->body_len) { if (f) fclose(f); resp_text(r, 500, "application/json", "{\"error\":\"cannot write\"}"); return; }
+	fclose(f);
+	char e[440]; json_escape(e, sizeof e, path);
+	resp_text(r, 200, "application/json", "{\"ok\":true,\"file\":\"%s\"}", e);
+}
+
 void api_handle(const http_req_t *q, http_resp_t *r)
 {
 	const char *p = q->path, *b = q->body;
@@ -414,11 +478,32 @@ void api_handle(const http_req_t *q, http_resp_t *r)
 		for (int i = 0; i < n && k < cap - 600; i++) {
 			char nm[100], in[200], pa[300];
 			json_escape(nm, sizeof nm, ml[i].name); json_escape(in, sizeof in, ml[i].info); json_escape(pa, sizeof pa, ml[i].path);
-			k += (size_t)snprintf(o + k, cap - k, "%s{\"name\":\"%s\",\"info\":\"%s\",\"file\":\"%s\",\"needsHomed\":%s,\"source\":\"%s\"}",
-				i ? "," : "", nm, in, pa, ml[i].needs_homed ? "true" : "false", ml[i].user ? "share" : "package");
+			int ks = macro_key_of(ml[i].name);
+			k += (size_t)snprintf(o + k, cap - k, "%s{\"name\":\"%s\",\"info\":\"%s\",\"file\":\"%s\",\"needsHomed\":%s,\"source\":\"%s\",\"key\":\"%s\"}",
+				i ? "," : "", nm, in, pa, ml[i].needs_homed ? "true" : "false", ml[i].builtin ? "builtin" : ml[i].user ? "share" : "package", ks >= 0 ? macro_key_name(ks) : "");
 		}
-		k += (size_t)snprintf(o + k, cap - k, "]}");
+		k += (size_t)snprintf(o + k, cap - k, "],\"keys\":{");
+		for (int s = 0; s < MACRO_KEYS; s++) { char nm[100]; json_escape(nm, sizeof nm, macro_keys[s]); k += (size_t)snprintf(o + k, cap - k, "%s\"%s\":\"%s\"", s ? "," : "", macro_key_name(s), nm); }
+		k += (size_t)snprintf(o + k, cap - k, "},\"shareFolder\":%s}", macro_dir_user[0] ? "true" : "false");
 		r->body = o; r->len = k; r->status = 200; r->type = "application/json";
+		return;
+	}
+	if (!strcmp(p, "macros/file")) {                     /* ?name=<file or macro name>: GET the text, POST / PUT writes it, DELETE */
+		macro_file(q, r, post, del);
+		return;
+	}
+	if (!strcmp(p, "macros/keys") && post) {             /* {"F1":"Park","F6":""}: Run, jog pane, F5 + that key */
+		if (!allowed(r, SET.api_programs, "Macros", "api.programs")) return;
+		for (int sl = 0; sl < MACRO_KEYS; sl++) {
+			char nm[48];
+			if (!jstr(b, macro_key_name(sl), nm, sizeof nm)) continue;
+			macro_t m;
+			if (nm[0] && macro_find(nm, &m)) { char e[100]; json_escape(e, sizeof e, nm); resp_text(r, 404, "application/json", "{\"error\":\"no such macro\",\"macro\":\"%s\"}", e); return; }
+			if (nm[0]) for (int o = 0; o < MACRO_KEYS; o++) if (!strcasecmp(macro_keys[o], m.name)) macro_keys[o][0] = 0;   /* one key per macro */
+			snprintf(macro_keys[sl], sizeof macro_keys[sl], "%s", nm[0] ? m.name : "");
+		}
+		if (macro_keys_save()) { resp_text(r, 500, "application/json", "{\"error\":\"could not save\"}"); return; }
+		resp_text(r, 200, "application/json", "{\"ok\":true}");
 		return;
 	}
 	if (!strcmp(p, "message")) {                         /* GET / POST / DELETE: net/api_message.c */
@@ -522,8 +607,10 @@ void api_handle(const http_req_t *q, http_resp_t *r)
 		return;
 	}
 	if (!strcmp(p, "move/macro")) {                    /* {"macro":"Park"} (name or file) -> armed and started */
-		char mname[96];
-		if (!jstr(b, "macro", mname, sizeof mname)) { resp_text(r, 400, "application/json", "{\"error\":\"need macro (its name or file)\"}"); return; }
+		char mname[96], key[8];
+		if (jstr(b, "key", key, sizeof key) && macro_key_slot(key) >= 0) snprintf(mname, sizeof mname, "%s", macro_keys[macro_key_slot(key)]);   /* {"key":"F1"}: the macro on that key */
+		else if (!jstr(b, "macro", mname, sizeof mname)) mname[0] = 0;
+		if (!mname[0]) { resp_text(r, 400, "application/json", "{\"error\":\"need macro (its name or file), or a key with a macro on it\"}"); return; }
 		a.path = mname;
 		if (can(C_MACRO, &a, SRC_API)) { refuse(r, C_MACRO, &a); return; }
 		act(C_MACRO, &a, SRC_API);

@@ -180,5 +180,14 @@ bool jog_is_jog_key(pkey_t k) { return jog_index(k) >= 0; }
 void jog_key_release(pkey_t k)
 {
 	int i = jog_index(k);
-	if (U.screen == SCR_JOG && i >= 0 && C.mo.jog[JOGA[i]] == JOGD[i]) motion_jog_cont(&C.mo, JOGA[i], 0);
+	if ((U.screen == SCR_JOG || run_jog_pane()) && i >= 0 && C.mo.jog[JOGA[i]] == JOGD[i]) motion_jog_cont(&C.mo, JOGA[i], 0);
+}
+
+/* the axis and direction a jog key moves (Run's jog pane uses the same keys); false: none */
+bool jog_key_axis(pkey_t k, int *axis, int *dir)
+{
+	int i = jog_index(k);
+	if (i < 0) return false;
+	*axis = JOGA[i]; *dir = JOGD[i];
+	return true;
 }

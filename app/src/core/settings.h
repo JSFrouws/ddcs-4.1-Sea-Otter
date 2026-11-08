@@ -69,6 +69,7 @@ typedef struct {
 	double probe_travel, probe_retract;          /* mm: furthest search, back-off between touches */
 	double probe_plate, probe_tip;               /* mm: touch plate thickness, probe tip (or tool) diameter */
 	double probe_clear, probe_depth;             /* mm: edge / corner macros: out beside the edge, down below the top */
+	double probe_dir_r;                          /* mm: Run jog pane, directional probe: the radius last entered (the default) */
 	int job_order;             /* several JOB parts: 0 one tool at a time (all parts per tool), 1 one part at a time */      /* back to the program after the change: % of rapid */
 } settings_t;
 

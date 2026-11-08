@@ -133,6 +133,7 @@ const setting_desc_t SETTINGS[] = {
 	{ "probe.tip_dia", "Probe", "Probe tip / tool diameter", "mm", ST_DBL, O(probe_tip), 0, 50, DEC_TOOL, 0, 1, 0 },
 	{ "probe.clearance", "Probe", "Edge and corner macros: out beside the edge", "mm", ST_DBL, O(probe_clear), 1, 100, DEC_POS, 0, 1, 0 },
 	{ "probe.depth", "Probe", "Edge and corner macros: down below the top", "mm", ST_DBL, O(probe_depth), 0.5, 100, DEC_POS, 0, 1, 0 },
+	{ "probe.dir_radius", "Probe", "Directional probe: radius last entered", "mm", ST_DBL, O(probe_dir_r), 0, 50, DEC_TOOL, 0, 1, 0 },
 	{ "gcode.dwell_p", "G-code", "G4 P / drilling cycle P in", "", ST_ENUM, O(gc_dwell_ms), 0, 1, 0, DWELLS, 1, 0 },
 	{ "gcode.tool_length", "G-code", "G43 / G44 tool length", "", ST_ENUM, O(gc_tlo), 0, 1, 0, TLOS, 1, 0 },
 	{ "gcode.cutter_comp", "G-code", "G41 / G42 cutter compensation", "", ST_ENUM, O(gc_cutcomp), 0, 2, 0, CUTCOMPS, 1, 0 },

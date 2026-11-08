@@ -20,8 +20,8 @@ const char *const UI_SRC_NAMES[3] = { "Local", "USB", "USB (2)" };
  * in the menu - Mode goes there directly. F2 / F3 stay Pause / Reset while anything moves. */
 const scr_t PAGE_KEYS[6] = { SCR_RUN, SCR_MACROS, SCR_TOOLS, SCR_FILES, SCR_WORK, SCR_SETTINGS };
 const char *const SCR_SHORT[SCR__N] = { "Run", "Jog", "Files", "Work", "Tools", "Settings", "Macros", "I/O", "Moves" };
-static const char *const PANES[SCR__N][2] = {
-	{ "Toolpath", "Program" }, { "Jog keys", "Jog setup" }, { "File list", "Preview" },
+static const char *const PANES[SCR__N][3] = {
+	{ "Toolpath", "Program", "Jog" }, { "Jog keys", "Jog setup" }, { "File list", "Preview" },
 	{ "Offsets", "Probe" }, { "Tool table", NULL }, { "Groups", "Values" }, { "Macros", NULL }, { "I/O", NULL }, { "Steps", NULL } };
 
 pkey_t key_by_name(const char *s)
@@ -30,7 +30,7 @@ pkey_t key_by_name(const char *s)
 	return K_NONE;
 }
 
-int ui_npanes(scr_t s) { return PANES[s][1] ? 2 : 1; }
+int ui_npanes(scr_t s) { return PANES[s][2] ? 3 : PANES[s][1] ? 2 : 1; }
 const char *ui_pane_name(scr_t s, int i) { return PANES[s][i % ui_npanes(s)]; }
 int ui_pane(void) { return U.pane[U.screen] % ui_npanes(U.screen); }
 
@@ -138,8 +138,9 @@ void ui_key(pkey_t k)
 	U.shift = false;
 	/* safety: any key that is not a jog key ends every continuous jog; a second jog key adds
 	 * its axis (user 2026-11-02: X held, then Y = both move) */
-	if (motion_jogging(&C.mo) && !(U.screen == SCR_JOG && ui_pane() == 0 && !sh && jog_is_jog_key(k))) motion_jog_cont(&C.mo, -1, 0);
-	if (!(sh && U.screen == SCR_JOG)) C.touch_axis = -1;
+	bool jogpane = (U.screen == SCR_JOG && ui_pane() == 0) || (run_jog_pane() && (U.rjmode == 0 || U.rjmode == 3));   /* the arrows jog there */
+	if (motion_jogging(&C.mo) && !(jogpane && !sh && jog_is_jog_key(k))) motion_jog_cont(&C.mo, -1, 0);
+	if (!(sh && U.screen == SCR_JOG) && !(run_jog_pane() && U.rjmode == 1 && jog_is_jog_key(k))) C.touch_axis = -1;   /* zero axis: the same key twice */
 	if (k != K_F3) C.rewind_ask = 0;                   /* "back to line 1?" waits for Reset only */
 	bool ps = U.pagesel, ws = U.wcssel, hs = U.homesel;
 	U.pagesel = false; U.wcssel = false; U.homesel = false;   /* the menus close on any key */
@@ -172,7 +173,12 @@ void ui_key(pkey_t k)
 	else if (k == K_F7 && sh) ui_goto(U.last_screen);
 	else if (k == K_F7) { U.pagesel = true; U.pagesel_t = now_ms(); }
 	else if (k == K_MODE) toggle_mode();
-	else if (k == K_TAB) { int n = ui_npanes(U.screen); U.pane[U.screen] = (U.pane[U.screen] + (sh ? n - 1 : 1)) % n; }
+	else if (k == K_TAB) {
+		int n = ui_npanes(U.screen), p = (U.pane[U.screen] + (sh ? n - 1 : 1)) % n;
+		/* Run's jog pane only while no program runs (user 2026-11-08) */
+		if (U.screen == SCR_RUN && p == 2 && !run_jog_allowed()) p = (p + (sh ? n - 1 : 1)) % n;
+		U.pane[U.screen] = p; U.rjmode = 0;
+	}
 	else switch (U.screen) {
 	case SCR_RUN: run_key(k, sh); break;
 	case SCR_JOG: jog_key(k, sh); break;
@@ -198,6 +204,8 @@ void ui_render(fb_t *fb)
 	gfx_fill(fb, 0, 140, SCR_W, SCR_H - 140, COL_BG1); });
 	if (ui_yield) STALL_WATCH("render:yield", ui_yield());   /* the long draws outside the toolpath yield too (2026-10-31) */
 	if (C.m == M_RUN && U.screen == SCR_JOG) U.screen = SCR_RUN;   /* started remotely while on Jog */
+	if (U.screen == SCR_RUN && U.pane[SCR_RUN] % 3 == 2 && !run_jog_allowed()) { U.pane[SCR_RUN] = 0; U.rjmode = 0; }   /* a program started: back to the toolpath */
+	run_probe_poll();
 	/* CPU saver ends on an E-stop or a limit: the operator needs to see where the tool is
 	 * (user requirement). It stays on ISO until changed again with F4. */
 	static mstate_t last_m;

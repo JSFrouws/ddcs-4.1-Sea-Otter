@@ -29,7 +29,22 @@ typedef struct {
 	char name[48], info[96], path[256];
 	bool needs_homed;
 	bool user;                       /* from the network-share folder (vs the package) */
+	bool builtin;                    /* built into the app (the directional probes), path "builtin:..." */
 } macro_t;
+
+/* Built in (always there): Probe X+ X- Y+ Y- Z-, path "builtin:probe-x+" ... */
+const char *macro_builtin_text(const char *path);       /* NULL: not built in */
+const char *macro_builtin_probe(int axis, int dir);     /* its path, NULL for Z+ / A */
+
+/* Macros on keys (Run page, jog pane, F5): slots F1 F2 F3 F4 F6, by macro name, kept in
+ * <work data>.keys ("F1 Park" per line) */
+#define MACRO_KEYS 5
+extern char macro_keys[MACRO_KEYS][48];
+const char *macro_key_name(int slot);                   /* "F1" ... "F6" */
+int macro_key_slot(const char *key);                    /* "F1" -> 0 ... "F6" -> 4, -1 */
+int macro_key_of(const char *name);                     /* the slot that macro is on, -1 */
+void macro_keys_load(void);
+int macro_keys_save(void);
 
 extern char macro_dir_sys[256], macro_dir_user[256];   /* set by main; "" = not used */
 

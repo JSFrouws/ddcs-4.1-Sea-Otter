@@ -224,9 +224,13 @@ neither stops a jog nor reads as "already touching" at the next probing move.
   simpler model is shown (a little long); for very long programs the exact one follows within
   minutes. *…* means it is still being worked out. The operator's tool changes are not in it;
   *+ N tool changes* is shown below it instead.
-- **In the view pane** (Tab): 2D pans with **X± / Y±** (40 px a press; the keys move the
-  camera, so X+ looks further right and the picture slides left), ISO turns with X± and
-  tilts with Y±; **Cancel / Enter** zoom, **Shift + F4** fits / resets.
+- **In the view pane** (Tab): **X± / Y±** move the view, in 2D and ISO alike (40 px a press;
+  the keys move the camera, so X+ looks further right and the picture slides left). The ISO
+  view stays at its one angle; it no longer turns or tilts (2026-11-08). **Cancel / Enter**
+  zoom, **Shift + F4** fits / resets.
+- **Peck drilling** (G73 / G83): each peck's feed down has its own colour (yellow, orange,
+  violet, blue, then yellow again), so in the ISO view you see how deep every peck goes. The
+  rapids in and out of the hole are not drawn over them.
 - **The grid is the bed** (since 2026-11-02): it fills the machine's X/Y travel (the soft
   limit box, whether soft limits are switched on or not) seen from the active work zero, and
   stops at the bed's edge, which is drawn. Grid lines pass through work zero. Without a
@@ -269,6 +273,31 @@ neither stops a jog nor reads as "already touching" at the next probing move.
 - **M6** (tool change): see § 3.7.
 - **F2 Pause** = feed hold (F1 resumes). **F3 Reset** stops; the lines done so far are
   remembered.
+
+### 3.5a Jogging from the Run page (the jog pane)
+While **no program runs**, **Tab** has a third stop after Toolpath and Program: the
+left panel with the coordinates (it gets the focus frame; its title says *JOG*). Tab skips it
+while a program runs, holds or waits at a tool change, and starting a program leaves it. Here:
+- **The arrows jog**: X− X+ Y+ Y−, **Cancel** Z+, **Enter** Z−, **Select** A+, **Modify** A−,
+  with the step set on the Jog page (*continuous*: while the key is held). No pendant needed.
+- **F4 Zero axis**: then a direction key sets that axis to **0** here. The **same key
+  again** sets it to minus the direction times the radius of the tool in the spindle (X+
+  twice with a 6 mm tool: X = −3, the tool touching an edge on its + side); a third press is
+  0 again. Z and A are always 0. F4 again ends it; nothing moves.
+- **F5 Probe·Macro**: then
+  - **a direction** (X± Y± with the arrows, **Enter** for Z−) probes that way at once (probe
+    feed, as far as *Furthest search distance*, two touches with a slow feed set), backs off,
+    and then **asks the value of the touch point**. Enter sets the active work offset so the
+    touch point has that value; Cancel changes nothing. The value offered: a value on the side
+    the probe came from (X+ probing and −3, or X− probing and +3) is taken as the tool's
+    radius and offered again next time with the right sign; a value on the other side is not,
+    and next time 0 is offered. Z− always offers 0. **Cancel** (Z+) doesn't probe. The
+    probes are built-in macros (§ 5).
+  - **F1 F2 F3 F4 F6** run the macro put on that key (§ 5), straight away. F5 again ends it.
+- **F6 Outputs**: F1-F4 switch OUT1-OUT3 (without the spindle's): one with a function shows
+  it (*Coolant* = the M8 output, *Aux M10*, *Drives* = the drive enable, which can't be
+  switched here), a free one shows *OUT2* and so on. **F6 is always the spindle.** The arrows
+  still jog. F5 ends it. An E-stop or a stop switches the free outputs off.
 
 ### 3.6 Resume after a stop
 **Start continues where the program stopped.** After Reset, an E-stop or a limit, the
@@ -407,7 +436,7 @@ Only when someone switched the drives off (Jog F3, or over the network). The ban
 who. **F3 Reset** on any screen switches them on again.
 
 ## 5. Macros
-Macros are **small G-code files** — nothing is built in. The Macros page lists every macro
+Macros are **small G-code files** (only the five directional probes are built in). The Macros page lists every macro
 file it finds, and you can add, change or remove them yourself.
 
 **Running one:** **Page R** → Macros, **Y±** pick, **Select / Enter / F1**. The macro is
@@ -430,6 +459,15 @@ would leave the soft or bench limits is refused at Start, like a program.
 |---|---|
 | `macro-*.nc` in the app folder (`/ddcsv4`) | the package's set; installed and updated with the USB package. The package brings: Safe Z, Go to work zero, Park, Tool change position, Spindle warm-up, Zero all, and the probe routines (§ 3.3a) |
 | **`macros`** folder on the **CNCDISK** network share (`/local/macros`) | **your own**: copy `.nc` files there from a PC, no USB stick or restart needed (F4 Rescan on the Macros page) |
+| *built in* | **Probe X+, X−, Y+, Y−, Z−**: one probe move in that direction (two touches with a slow feed set), then back off. They set nothing themselves; the Run page's jog pane (§ 3.5a) asks the value afterwards. Always there, can't be changed or removed (2026-11-08) |
+
+**On a key** (2026-11-08): on the Macros page, **F2 Key** puts the selected macro on the next
+key in turn: F1, F2, F3, F4, F6, then none again (the row says *Run, jog pane: F5 + F1*).
+A key holds one macro; putting another on it replaces the first. On the Run page, in the jog
+pane, **F5** and then that key runs the macro at once. The keys are kept per machine (next to
+the work offsets, `<work data>.keys`). Over the network: `GET macros` shows each macro's key,
+`POST macros/keys` sets them, `macros/file` reads, writes and deletes your own macros
+(docs/api-reference.md).
 
 **Writing one:** plain G-code, with optional header comments on the first lines, and
 `{placeholders}` that are filled in when you press Start:
