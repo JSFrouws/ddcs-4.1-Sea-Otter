@@ -13,7 +13,7 @@ static const struct { int bit; pkey_t key; } MAP[] = {
 int panel_bit_to_key(int bit) { for (size_t i = 0; i < ARRAY_LEN(MAP); i++) if (MAP[i].bit == bit) return MAP[i].key; return K_NONE; }
 int panel_key_to_bit(int key) { for (size_t i = 0; i < ARRAY_LEN(MAP); i++) if ((int)MAP[i].key == key) return MAP[i].bit; return -1; }
 
-static uint32_t scan(panel_t *p) { return p->sim_keys; }
+static uint32_t scan(panel_t *p) { (void)p; return 0; }   /* the browser panel's keys come as events (panel_key_event) */
 static void leds(panel_t *p, uint8_t m) { p->led_state = m; }
 
 panel_t *panel_sim_open(void)

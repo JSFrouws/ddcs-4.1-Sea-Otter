@@ -116,7 +116,45 @@ static void motion_slice(void)
 	PERF.tick_us_avg = (PERF.tick_us_avg * 15 + tk) / 16;
 	if (tk > PERF.tick_us_max) PERF.tick_us_max = tk;
 }
-static void slice_if_due(void) { if (now_ms() >= g_next) motion_slice(); }
+/* Keys are EDGES in a queue, sampled every 20 ms also from inside a frame's draw (the yields):
+ * sampled once per loop pass, a ~60 ms frame hid a release and the next press between two
+ * samples, and quick taps merged into one hold (test manager, local-119: 10 taps = 3-4.5 mm).
+ * The main loop hands them to the UI in order, never from inside a draw. */
+static panel_t *g_panel;
+static uint32_t keys_prev, keys_cand;
+static uint64_t last_scan;
+static uint8_t kq[128];                                 /* key | 0x80 = down */
+static unsigned kq_h, kq_t;
+
+void panel_key_event(int key, bool down)
+{
+	if (key <= 0 || key > 0x7f || kq_h - kq_t >= sizeof kq) return;
+	kq[kq_h++ % sizeof kq] = (uint8_t)(key | (down ? 0x80 : 0));
+}
+
+static void key_sample(void)
+{
+	uint64_t t = now_ms();
+	if (!g_panel || t - last_scan < 20) return;          /* 50 Hz, debounced over two scans */
+	last_scan = t;
+	uint32_t k = g_panel->scan(g_panel);
+	uint32_t raw = 0, all = k | g_panel->sim_keys;     /* held keys, by key (I/O screen): + the browser panel's */
+	for (int bb = 0; bb < 32; bb++) if ((all >> bb) & 1) { int key = panel_bit_to_key(bb); if (key > 0 && key < 32) raw |= 1u << key; }
+	U.keys_raw = raw;
+	if (k == keys_cand && k != keys_prev) {
+		uint32_t down = k & ~keys_prev, up = keys_prev & ~k;
+		for (int b = 0; b < 32; b++) {
+			int key = panel_bit_to_key(b);
+			if (!key) continue;
+			if (down & (1u << b)) panel_key_event(key, true);
+			if (up & (1u << b)) panel_key_event(key, false);
+		}
+		keys_prev = k;
+	}
+	keys_cand = k;
+}
+
+static void slice_if_due(void) { if (now_ms() >= g_next) motion_slice(); key_sample(); }
 
 /* the same slice, motion only: called from inside a long G-code seek, which runs inside a
  * full slice (the feeder) - so no ctl_tick here */
@@ -233,8 +271,8 @@ int main(int argc, char **argv)
 	g_sim = sim;
 	ui_yield = slice_if_due;
 	gc_yield = motion_only_if_due;
-	uint64_t last_scan = 0, last_render = 0, last_save = now_ms(), sig = 0;
-	uint32_t keys_prev = 0, keys_cand = 0;
+	uint64_t last_render = 0, last_save = now_ms(), sig = 0;
+	g_panel = panel;
 	while (!quit) {
 		uint64_t t = now_ms();
 		if (t >= g_next) {
@@ -242,25 +280,13 @@ int main(int argc, char **argv)
 			int counts = fpga_wheel_delta(&C.fp);
 			ui_pendant(&C.pend, counts);
 			STALL_WATCH("tick", motion_slice());
-			if (t - last_scan >= 20) {                          /* keys: 50 Hz, debounced over two scans */
-				last_scan = t;
-				uint32_t k;
-				STALL_WATCH("scan", k = panel->scan(panel) | panel->sim_keys);   /* + keys from the browser panel */
-				U.keys_raw = 0;                                   /* held keys, by key (I/O screen) */
-				for (int bb = 0; bb < 32; bb++) if ((k >> bb) & 1) { int key = panel_bit_to_key(bb); if (key > 0 && key < 32) U.keys_raw |= 1u << key; }
-				if (k == keys_cand && k != keys_prev) {
-					uint32_t down = k & ~keys_prev, up = keys_prev & ~k;
-					for (int b = 0; b < 32; b++) {
-						int key = panel_bit_to_key(b);
-						if (!key) continue;
-						if (down & (1u << b)) ui_key((pkey_t)key);
-						if (up & (1u << b)) ui_key_release((pkey_t)key);
-					}
-					keys_prev = k;
-				}
-				keys_cand = k;
-				STALL_WATCH("leds", panel->leds(panel, ui_leds()));
+			static uint64_t last_led;
+			STALL_WATCH("scan", key_sample());
+			while (kq_t != kq_h) {                              /* the key edges, in order (also those from the API) */
+				uint8_t e = kq[kq_t++ % sizeof kq];
+				if (e & 0x80) ui_key((pkey_t)(e & 0x7f)); else ui_key_release((pkey_t)(e & 0x7f));
 			}
+			if (t - last_led >= 20) { last_led = t; STALL_WATCH("leds", panel->leds(panel, ui_leds())); }
 			uint64_t s = signature();
 			/* jogs and wheel moves count as moving too: a full redraw (~40 ms in one piece) every
 			 * 60 ms starved the motion slices while jogging (trace 2026-10-31) */
@@ -278,7 +304,7 @@ int main(int argc, char **argv)
 				lost_seen = PERF.lost_ms;
 			}
 			uint64_t gap = !mv ? 60 : U.view.saver && !U.dirty ? 1000 : U.view.throttle == 2 ? 1500 : U.view.throttle == 1 ? 600 : 200;
-			if (splash_until && (t >= splash_until || keys_prev)) { splash_until = 0; U.dirty = true; }
+			if (splash_until && (t >= splash_until || keys_prev || panel->sim_keys)) { splash_until = 0; U.dirty = true; }
 			if (!splash_until && (U.dirty || s != sig) && t - last_render >= gap) {
 				uint64_t r_us = now_us();
 				if (mv) {

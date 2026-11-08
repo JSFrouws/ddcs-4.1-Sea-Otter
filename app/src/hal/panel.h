@@ -22,4 +22,8 @@ panel_t *panel_sim_open(void);
 int panel_bit_to_key(int bit);
 int panel_key_to_bit(int key);
 
+/* a key edge for the UI (the loop hands them over in order): the keypad sampler and the
+ * API's POST key both queue here, so a quick tap is never merged into a hold */
+void panel_key_event(int key, bool down);
+
 #endif

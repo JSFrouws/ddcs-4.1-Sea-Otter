@@ -536,7 +536,11 @@ void api_handle(const http_req_t *q, http_resp_t *r)
 		 * screen of a real machine counts as an API start */
 		if (!C.sim && down && k == K_F1 && U.screen == SCR_RUN && !SET.remote_start) { refuse(r, C_START, NULL); return; }
 		int bit = panel_key_to_bit(k);
-		if (PNL && bit >= 0) { if (down) PNL->sim_keys |= 1u << bit; else PNL->sim_keys &= ~(1u << bit); }
+		if (PNL && bit >= 0) {                          /* an edge, queued: a quick down/up is never lost */
+			bool was = (PNL->sim_keys >> bit) & 1;
+			if (down) PNL->sim_keys |= 1u << bit; else PNL->sim_keys &= ~(1u << bit);
+			if (was != down) panel_key_event(k, down);
+		}
 		resp_text(r, 200, "application/json", "{\"ok\":true}");
 		return;
 	}
