@@ -92,8 +92,8 @@ void run_render(fb_t *fb)
 	else if (U.rjmode == 1) snprintf(b, sizeof b, "ZERO: A DIRECTION = 0, AGAIN = TOOL R");
 	else if (U.rjmode == 2) snprintf(b, sizeof b, "PROBE: A DIRECTION · F-KEYS: MACROS");
 	else if (U.rjmode == 3) snprintf(b, sizeof b, "OUTPUTS: F1-F4 · SPINDLE F6 · JOG");
-	else if (JOG_STEPS[U.step] > 0) snprintf(b, sizeof b, "JOG G%d  ·  STEP %g mm  ·  TAB LEAVES", 54 + WD.active, JOG_STEPS[U.step]);
-	else snprintf(b, sizeof b, "JOG G%d  ·  CONTINUOUS  ·  TAB LEAVES", 54 + WD.active);
+	else if (JOG_STEPS[U.step] > 0) snprintf(b, sizeof b, "JOG  ·  STEP %g mm  ·  HELD: SLOW START", JOG_STEPS[U.step]);   /* the step: Jog page F4 */
+	else snprintf(b, sizeof b, "JOG  ·  CONTINUOUS, SLOW START");
 	gfx_text_fit(fb, &font_12, x + 10, top + 6, w - 20, jp ? (U.rjmode ? COL_AMBER : COL_CYAN) : COL_DIM, b);
 	int pick = ui_pend_axis();
 	for (int a = 0; a < NAXES; a++) {
@@ -370,7 +370,7 @@ static bool jog_pane_key(pkey_t k)
 	if (mode == 2) { dir_probe(ax, dir); return true; }
 	if (U.synth) return true;                             /* the pendant wheel never presses a jog key */
 	arg_t a = { .axis = ax, .dir = dir };
-	a.dist = JOG_STEPS[U.step]; a.cont = a.dist == 0; a.kind = a.cont ? 0 : 2;
+	a.dist = JOG_STEPS[U.step]; a.kind = 2;
 	act(C_JOG, &a, SRC_PANEL);
 	return true;
 }

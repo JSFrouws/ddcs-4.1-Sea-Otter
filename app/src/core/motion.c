@@ -543,7 +543,7 @@ void motion_jog_key(motion_t *m, int a, int dir, double step)
 	if (a < 0 || a >= NAXES || !dir || m->stopping) return;
 	if (m->kstep[a] * dir < 0) m->kstep[a] = 0;
 	m->kstep[a] += dir * step;
-	m->jog[a] = dir; m->jramp[a] = true; m->held[a] = 0;
+	m->jog[a] = dir; m->jramp[a] = true; m->held[a] = step > 0 ? 0 : JOG_HOLD_S;   /* no step (continuous): the ramp at once */
 	m->last_dir[a] = dir;
 }
 

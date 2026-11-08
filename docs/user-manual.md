@@ -138,7 +138,9 @@ Every other key works as usual, F2 Pause and F3 Reset included.
    - **Held longer than 0.2 s** the key jogs on continuously, slowly at first so you can
      still stop within half a millimetre: 1 mm/s for the first second, then faster, 10 mm/s
      at 2 s, up to the jog speed. Releasing it brakes.
-   - *Continuous* jogs at the full jog speed from the press, with no step.
+   - *Continuous* has no step: the key jogs from the press on the same slow ramp, for small
+     continuous moves. The step is set only on the Jog page (F4); the Run page's jog pane shows
+     it in its title.
 2. **Shift + the axis key towards the part** sets that axis: with an edge Ø set (Jog setup,
    or Tools › F3) it accounts for the radius (X+ edge → X = −Ø/2). Press the same key again
    to set 0 instead.

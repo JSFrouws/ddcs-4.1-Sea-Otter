@@ -127,6 +127,12 @@ static void test_jog_keys(void)
 	fx_run(100);
 	ui_key(K_F3); fx_until_idle(5000);
 	CHECK(C.mo.pos[AX_X] - x0 < 9 && fabs(C.mo.kstep[AX_X]) < 1e-12 && motion_idle(&C.mo));
+	/* continuous: no step, the slow ramp from the press */
+	U.step = NJOG_STEPS - 1;
+	ui_key(K_YM); fx_run(300);
+	CHECK(C.mo.jv[AX_Y] < 0 && C.mo.jv[AX_Y] >= -1 - 1e-6);
+	ui_key_release(K_YM); fx_until_idle(5000);
+	U.step = 2;
 	/* the Run page's jog pane does the same */
 	U.screen = SCR_RUN; U.pane[SCR_RUN] = 2; U.rjmode = 0;
 	x0 = C.mo.pos[AX_X];
