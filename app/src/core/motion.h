@@ -15,6 +15,7 @@
 #include "../hal/fpga.h"
 
 #define MQ_LEN 512
+#define MG_MAX 16       /* path smoothing: programmed points one merged segment may absorb */
 
 typedef enum { MEV_NONE, MEV_SPINDLE, MEV_COOLANT, MEV_PAUSE, MEV_END, MEV_HOMED, MEV_HOME_FAIL, MEV_PROBED, MEV_PROBE_FAIL } mev_t;
 
@@ -37,6 +38,11 @@ typedef struct {
 	double qdist;                /* length of the queued lines */
 	int replan_from;             /* lowest queue index whose plan is stale, -1 = none */
 	uint32_t replan_iters;       /* planner work counter (perf) */
+	/* path smoothing (planner.path_tol / G64 P, docs/path-smoothing.md) */
+	double anchor[MQ_LEN][NAXES]; /* programmed end of each queued op: smoothing keeps q[].end within 3/4 tol of it */
+	double mg[MG_MAX][NAXES];    /* programmed points the tail segment absorbed (merge) */
+	int mg_n;
+	uint32_t merged, smoothed;   /* points merged away, vertex moves (perf / tests) */
 	int last_ov;
 	double a;                    /* current acceleration along the path (S-curve state) */
 	double applied_pct;          /* actual speed / programmed speed x 100, -1 when not cutting */

@@ -388,6 +388,7 @@ only be changed on the panel. Answer: `{"ok":true,"changed":2}`.
 | `motion.queue_ms` | Axes | Motion kept queued in the FPGA: more absorbs a slow screen redraw, less makes a jog key or wheel click answer sooner (latency ≈ this) | ms | whole number, 20 to 200 (default 50) | yes |
 | `planner.lookahead` | Axes | Planner lookahead (segments) |  | whole number, 4 to 400 | yes |
 | `planner.junction_dev` | Axes | Corner tolerance | mm | number, 0 to 1 | yes |
+| `planner.path_tol` | Axes | Path tolerance (smoothing) | mm | number, 0 to 0.5 | yes |
 | `gcode.default_feed` | Jog & touch-off | Feed when a program sets none | mm/min | number, 1 to 20000 | yes |
 | `gcode.dwell_p` | G-code | G4 P / drilling cycle P in: `Seconds (G4 P1.5 = 1.5 s)` / `Milliseconds (Fanuc: G4 P1500 = 1.5 s)` |  | choice index 0 to 1, or the name (default 0) | yes |
 | `gcode.tool_length` | G-code | G43 / G44 tool length: `Ignore: Z is touched off per tool` / `Apply the Tools table length` |  | choice index 0 to 1 (default 0) | yes |

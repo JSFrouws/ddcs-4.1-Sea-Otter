@@ -139,11 +139,14 @@ double motion_corner_limit(const struct plan *A, const struct plan *B)
  * but only between CHORDS (motion_is_chord: a gentle turn). Capping the segment at a real
  * corner throttled a 44 mm rapid to 3.6 mm/s because it followed a 0.4 mm Z move at 90
  * degrees (measured on the machine, 2026-11-03); a corner is the junction rules' business.
- * The radius is taken from the length that matters: the mean of both at a junction, and
- * each segment's OWN length for its cap. With the shorter of the two, a 0.006 mm stub
- * before a 306 mm rapid at a gentle angle capped the whole rapid to 1.1 mm/s (TryCut on a
- * propeller job, measured on the machine the same day). Chords of one curve have equal
- * lengths, so the circle case is the same either way. */
+ * The radius is taken over the length that forms the bend: the MEAN of both chord lengths,
+ * at the junction and for both caps. Not the shorter one: a 0.006 mm stub before a 306 mm
+ * rapid at a gentle angle capped the whole rapid to 1.1 mm/s (TryCut on a propeller job,
+ * measured on the machine 2026-11-03). Not each segment's own length either (the rule from
+ * then until 2026-11-28): CAM contours are long chords with 0.02 mm stubs in between, and a
+ * stub at a 7 degree turn read as a 0.14 mm radius - the planner braked from 800 to about
+ * 220 mm/min at every stub, twice a second (docs/path-smoothing.md). Chords of one curve
+ * have equal lengths, so the circle case is the same either way. */
 #define CHORD_MAX_TURN 0.6                   /* rad: 0.64 is the turn between chords of an r = 0.1 mm arc */
 static double turn_angle(const struct plan *A, const struct plan *B)
 {
@@ -176,26 +179,202 @@ static double ov_of(const motion_t *m, const struct plan *p)
 /* speed with the override applied, never above what the axes / FPGA can sustain */
 static double vrun(const motion_t *m, const struct plan *p) { return fmin(p->vnom * ov_of(m, p), p->vcap); }
 
+/* the corner limit at the start of b and, on a curve, the v²/r cap of both chords */
+static void link_pair(struct plan *a, struct plan *b, bool cap_a)
+{
+	b->vj = a && a->line ? motion_corner_limit(a, b) : 0;
+	if (a && a->line && motion_is_chord(a, b)) {     /* on a curve, neither chord may exceed v²/r */
+		double v = motion_curve_limit(a, b, 0.5 * (a->len + b->len));
+		b->vcap = fmin(b->vcap, v);
+		if (cap_a) a->vcap = fmin(a->vcap, v);
+	}
+}
+
+/* ---- path smoothing (owner 2026-11-28, docs/path-smoothing.md) ---------------------------
+ * CAM finishing passes are G1 polylines that zig-zag by a few hundredths of a mm around the
+ * real surface, with 0.02 mm stubs in between. Every vertex is a small corner and every
+ * stub looks like a tight curve, so the feed cannot hold. With a path tolerance tol (setting
+ * planner.path_tol, or G64 P in the program) the planner may leave each programmed point by
+ * up to tol, in two steps, both inside the queue and before a segment executes:
+ *   1. merge: the newest segment absorbs the next point when every point it covers stays
+ *      within tol/4 of the longer chord (a streaming Douglas-Peucker);
+ *   2. smooth: the queued vertices are moved, each within 3/4 tol of its programmed point,
+ *      to minimise the bending energy  sum h_j |k_j|^2  - the discrete form of the integral
+ *      of curvature squared - where k_j is the change of direction at vertex j divided by
+ *      the mean h_j of its two chord lengths. Each step solves one vertex exactly (the energy
+ *      is quadratic in it with the chord lengths held) and clamps it into its disc:
+ *      projected Gauss-Seidel over the newest SM_WIN vertices on every push.
+ * So every programmed point stays within tol/4 + 3/4 tol = tol of the path driven. Real
+ * corners (a turn above CHORD_MAX_TURN between the programmed points) are pinned and stay
+ * sharp: the corner rules take them. Arc chords, rapids, A-axis moves, feed changes and
+ * anything that is not a G1 end a run. Merged segments keep the FIRST source line, so a
+ * resume from the shown line never skips material. Entries 0 and 1 of the queue are never
+ * touched: the executing segment may already be braking for them. */
+#define SM_GUARD 2
+#define SM_WIN 16
+#define SM_SWEEPS 3
+#define MG_LEN 10.0                          /* mm: longest merged segment */
+
+static double op_tol(const gc_op_t *o) { return o->tol < 0 ? SET.path_tol : o->tol; }
+
+/* a G1 that may be smoothed: feed line, not an arc chord, no A move, tolerance on */
+static bool smoothable(const motion_t *m, int i)
+{
+	if (i < 0 || i >= m->qn) return false;
+	const gc_op_t *o = &m->q[QI(m, i)];
+	const struct plan *p = &m->pl[QI(m, i)];
+	return o->kind == OP_LINE && p->line && !o->rapid && !o->arc && fabs(p->u[3]) < 1e-9 && op_tol(o) > 0;
+}
+
+static double dseg(const double *x, const double *a, const double *b)
+{
+	double ab[NAXES], ax[NAXES], l2 = 0, t = 0, d2 = 0;
+	for (int k = 0; k < NAXES; k++) { ab[k] = b[k] - a[k]; ax[k] = x[k] - a[k]; l2 += ab[k] * ab[k]; t += ab[k] * ax[k]; }
+	t = l2 > 0 ? CLAMP(t / l2, 0.0, 1.0) : 0;
+	for (int k = 0; k < NAXES; k++) { double d = ax[k] - t * ab[k]; d2 += d * d; }
+	return sqrt(d2);
+}
+
+static double turn3(const double *a, const double *b, const double *c)
+{
+	double d1 = 0, d2 = 0, dot = 0;
+	for (int k = 0; k < NAXES; k++) { double u = b[k] - a[k], v = c[k] - b[k]; d1 += u * u; d2 += v * v; dot += u * v; }
+	if (d1 < 1e-18 || d2 < 1e-18) return M_PI;
+	return acos(CLAMP(dot / sqrt(d1 * d2), -1.0, 1.0));
+}
+
+/* vertex j (end of entry j) lies inside a smooth run: entries j and j+1 smoothable, the
+ * entry before them a line (it fixes where entry j starts), and not a real corner */
+static bool curvy(const motion_t *m, int j)
+{
+	if (j < 1 || j + 1 >= m->qn || !smoothable(m, j) || !smoothable(m, j + 1)) return false;
+	if (m->q[QI(m, j - 1)].kind != OP_LINE) return false;
+	return turn3(m->anchor[QI(m, j - 1)], m->anchor[QI(m, j)], m->anchor[QI(m, j + 1)]) < CHORD_MAX_TURN;
+}
+
+/* entries lo..hi changed shape: rebuild them and one neighbour on each side (whose curve
+ * cap came from the old shape) from the end points, then the corner limits and curve caps
+ * of every pair that touches the rebuilt ones; replan from there */
+static void refresh(motion_t *m, int lo, int hi)
+{
+	lo -= 1; hi += 1;
+	if (lo < 1) lo = 1;
+	if (hi > m->qn - 1) hi = m->qn - 1;
+	for (int i = lo; i <= hi; i++) {
+		struct plan *p = &m->pl[QI(m, i)];
+		if (!p->line) continue;
+		double old = p->len;
+		struct plan n = { 0 };
+		if (!motion_plan_setup(&n, &m->q[QI(m, i)], m->q[QI(m, i - 1)].end)) continue;   /* never: relax refuses that */
+		*p = n;
+		m->qdist += p->len - old;
+	}
+	/* pairs (i-1, i) for i = lo .. hi+1: every rebuilt entry gets both its caps back (the
+	 * entries outside get the same caps again: their pair did not change) */
+	for (int i = lo; i <= hi + 1 && i < m->qn; i++) {
+		struct plan *a = &m->pl[QI(m, i - 1)], *b = &m->pl[QI(m, i)];
+		if (b->line) link_pair(a, b, true);
+	}
+	int from = lo - 1 < 0 ? 0 : lo - 1;
+	if (m->replan_from < 0 || from < m->replan_from) m->replan_from = from;
+}
+
+/* one exact Gauss-Seidel step for vertex k on the bending energy, clamped into its disc */
+static void relax(motion_t *m, int k, double tv)
+{
+	double num[NAXES] = { 0 }, den = 0;
+	double *X = m->q[QI(m, k)].end;
+	for (int j = k - 1; j <= k + 1; j++) {
+		if (!curvy(m, j)) continue;
+		const double *P0 = m->q[QI(m, j - 1)].end, *P1 = m->q[QI(m, j)].end, *P2 = m->q[QI(m, j + 1)].end;
+		double l1 = 0, l2 = 0;
+		for (int a = 0; a < NAXES; a++) { l1 += (P1[a] - P0[a]) * (P1[a] - P0[a]); l2 += (P2[a] - P1[a]) * (P2[a] - P1[a]); }
+		l1 = sqrt(l1); l2 = sqrt(l2);
+		if (l1 < 1e-6 || l2 < 1e-6) continue;
+		double h = 0.5 * (l1 + l2);
+		double c0 = 1 / (l1 * h), c1 = -(1 / l1 + 1 / l2) / h, c2 = 1 / (l2 * h);   /* k_j = c0 P0 + c1 P1 + c2 P2 */
+		double c = j == k ? c1 : j == k - 1 ? c2 : c0;                                /* X_k's own coefficient */
+		for (int a = 0; a < NAXES; a++) {
+			double kap = c0 * P0[a] + c1 * P1[a] + c2 * P2[a];
+			num[a] += h * c * (kap - c * X[a]);
+		}
+		den += h * c * c;
+	}
+	if (den <= 0) return;
+	const double *A = m->anchor[QI(m, k)];
+	double d[NAXES], dl = 0, nx[NAXES];
+	for (int a = 0; a < NAXES; a++) { d[a] = -num[a] / den - A[a]; dl += d[a] * d[a]; }
+	dl = sqrt(dl);
+	double s = dl > tv ? tv / dl : 1;
+	for (int a = 0; a < NAXES; a++) nx[a] = A[a] + d[a] * s;
+	/* never collapse a chord (a stub that could not merge) */
+	const double *Pp = m->q[QI(m, k - 1)].end, *Pn = m->q[QI(m, k + 1)].end;
+	double la = 0, lb = 0, mv = 0;
+	for (int a = 0; a < NAXES; a++) {
+		la += (nx[a] - Pp[a]) * (nx[a] - Pp[a]); lb += (Pn[a] - nx[a]) * (Pn[a] - nx[a]);
+		mv += (nx[a] - X[a]) * (nx[a] - X[a]);
+	}
+	if (la < 1e-8 || lb < 1e-8) return;
+	if (mv > 1e-18) { memcpy(X, nx, sizeof nx); m->smoothed++; }
+}
+
+static void smooth(motion_t *m)
+{
+	int hi = m->qn - 2, lo = hi - SM_WIN + 1;            /* the tail's end waits for the next point */
+	if (lo < SM_GUARD) lo = SM_GUARD;
+	if (hi < lo) return;
+	uint32_t before = m->smoothed;
+	for (int it = 0; it < SM_SWEEPS; it++)
+		for (int k = lo; k <= hi; k++)
+			if (curvy(m, k)) relax(m, k, 0.75 * op_tol(&m->q[QI(m, k)]));
+	if (m->smoothed != before) refresh(m, lo, hi + 1);
+}
+
+/* merge: let the tail segment end at op's point instead of queueing a new one */
+static bool try_merge(motion_t *m, const gc_op_t *op)
+{
+	int t = m->qn - 1;
+	if (t < SM_GUARD || m->mg_n >= MG_MAX || op->kind != OP_LINE || op->rapid || op->arc || !smoothable(m, t)) return false;
+	const gc_op_t *q = &m->q[QI(m, t)];
+	double tol = op_tol(op);
+	if (tol <= 0 || q->tol != op->tol || q->feed != op->feed || q->end[3] != op->end[3]) return false;
+	if (m->q[QI(m, t - 1)].kind != OP_LINE) return false;
+	const double *S = m->anchor[QI(m, t - 1)];
+	double l2 = 0;
+	for (int a = 0; a < NAXES; a++) l2 += (op->end[a] - S[a]) * (op->end[a] - S[a]);
+	if (l2 > MG_LEN * MG_LEN || l2 < 1e-12) return false;
+	double tm = 0.25 * tol;
+	if (dseg(m->anchor[QI(m, t)], S, op->end) > tm) return false;
+	for (int i = 0; i < m->mg_n; i++) if (dseg(m->mg[i], S, op->end) > tm) return false;
+	memcpy(m->mg[m->mg_n++], m->anchor[QI(m, t)], sizeof m->mg[0]);
+	memcpy(m->q[QI(m, t)].end, op->end, sizeof op->end);
+	memcpy(m->anchor[QI(m, t)], op->end, sizeof op->end);
+	memcpy(m->plan_end, op->end, sizeof m->plan_end);
+	m->merged++;
+	refresh(m, t, t);
+	return true;
+}
+
 bool motion_push(motion_t *m, const gc_op_t *op)
 {
 	if (m->qn >= MQ_LEN) return false;
 	if (!m->qn && !(m->active && m->op.kind == OP_LINE)) memcpy(m->plan_end, m->pos, sizeof m->plan_end);
+	if (try_merge(m, op)) return true;
 	struct plan p = { 0 };
 	if (op->kind == OP_LINE) {
 		if (!motion_plan_setup(&p, op, m->plan_end)) return true;          /* zero length: nothing to do */
-		const struct plan *prev = m->qn ? &m->pl[QI(m, m->qn - 1)] : (m->active && m->op.kind == OP_LINE ? &m->cur : NULL);
-		p.vj = prev && prev->line ? motion_corner_limit(prev, &p) : 0;
-		if (prev && prev->line && motion_is_chord(prev, &p)) {     /* on a curve, neither chord may exceed v²/r */
-			p.vcap = fmin(p.vcap, motion_curve_limit(prev, &p, p.len));
-			if (m->qn) { struct plan *q = &m->pl[QI(m, m->qn - 1)]; q->vcap = fmin(q->vcap, motion_curve_limit(q, &p, q->len)); }   /* replanned from i-1 below */
-		}
+		struct plan *prev = m->qn ? &m->pl[QI(m, m->qn - 1)] : (m->active && m->op.kind == OP_LINE ? &m->cur : NULL);
+		link_pair(prev, &p, m->qn > 0);                    /* the previous entry is replanned from i-1 below */
 		memcpy(m->plan_end, op->end, sizeof m->plan_end);
 		m->qdist += p.len;
 	}
 	int i = m->qn++;
 	m->q[QI(m, i)] = *op;
 	m->pl[QI(m, i)] = p;
+	memcpy(m->anchor[QI(m, i)], op->end, sizeof op->end);
+	m->mg_n = 0;
 	if (m->replan_from < 0 || i - 1 < m->replan_from) m->replan_from = i > 0 ? i - 1 : 0;
+	if (op->kind == OP_LINE && smoothable(m, i)) smooth(m);
 	return true;
 }
 

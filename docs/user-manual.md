@@ -551,7 +551,7 @@ says why. An unknown G code refuses; an unknown M code warns.
 |---|---|
 | G0, G1, G2, G3 | rapid, line, arcs (I J K or R; G17/G18/G19 planes; helix with the third axis) |
 | G4 | dwell: `X` in seconds, or `P` in seconds or milliseconds (*Settings › G-code › G4 P*; a P of 100 s or more warns) |
-| G9, G61 / G64 | exact stop for one block / for every block (the machine stops at the end of each move); G64 back to blending |
+| G9, G61 / G64 | exact stop for one block / for every block (the machine stops at the end of each move); G64 back to blending. `G64 P<mm>` also sets the path tolerance for the following G1 moves (LinuxCNC style; plain G64 = *Settings › Axes › Path tolerance*, default 0.04 mm; G61 = exact) |
 | G17 G18 G19 | arc plane |
 | G20 G21 | inch / mm |
 | G90 G91 | absolute / incremental |

@@ -40,6 +40,7 @@ typedef struct {
 	double safe_z, jog_speed, default_feed;      /* jog_speed mm/s; default_feed mm/min (a G-code F) */
 	int lookahead;             /* planner: at least this many segments ahead */
 	double junction_dev;       /* mm: corner tolerance (0 = only the per-axis corner jump) */
+	double path_tol;           /* mm: a G1 path may leave the programmed points by this much to run smoothly (0 = exact; G64 P sets it per program) */
 	bool graceful_stop;        /* Reset / E-stop / limit brake along the path at max deceleration */
 	int pos_dec, tool_dec, view_iso;
 	double edge_dia;

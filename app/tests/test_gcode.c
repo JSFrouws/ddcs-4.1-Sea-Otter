@@ -26,6 +26,22 @@ void test_gcode(void)
 	gc_t g;
 	gc_op_t o[64];
 
+	/* G64 P = path tolerance for the following moves (LinuxCNC); plain G64 = the setting;
+	 * G61 = exact (no smoothing); jogs and other internal moves carry 0 */
+	{
+		int n = run("G1 X1 F100\nG64 P0.01\nG1 X2\nG61\nG1 X3\nG64\nG1 X4\nG20 G64 P0.001\nG1 X5\n", o, 64, &g, NULL);
+		CHECK(n >= 5);
+		int k = 0; float tol[8];
+		for (int i = 0; i < n && k < 8; i++) if (o[i].kind == OP_LINE) tol[k++] = o[i].tol;
+		CHECK(k == 5);
+		CHECK(tol[0] < 0);                                   /* default: planner.path_tol */
+		CHECK_NEAR(tol[1], 0.01, 1e-6);
+		CHECK(tol[2] == 0);                                  /* G61 */
+		CHECK(tol[3] < 0);
+		CHECK_NEAR(tol[4], 0.0254, 1e-6);                    /* inches */
+		CHECK(run("G64 P2\nG1 X1 F100\n", o, 64, &g, NULL) < 0);
+	}
+
 	/* a long seek yields every 1024 lines (2026-11-03: a 59 000-line seek at a job part switch
 	 * froze the loop 1.3 s with the motion running), and still lands on the line */
 	{

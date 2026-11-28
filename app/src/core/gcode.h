@@ -2,7 +2,7 @@
  * dialect (most LinuxCNC / Grbl programs read the same). The full list, with what each code
  * does here, is in docs/user-manual.md "Supported G-code"; in short:
  *
- *   motion     G0 G1 G2 G3 (IJK or R; G17/G18/G19; G90.1/G91.1), G4 (P or X), G9, G61/G64,
+ *   motion     G0 G1 G2 G3 (IJK or R; G17/G18/G19; G90.1/G91.1), G4 (P or X), G9, G61/G64 (P = path tolerance),
  *              G27 G28 G29 G30, G53, G93/G94/G95 (inverse time, per minute, per revolution)
  *   transforms G68/G69 rotation, G51/G50 scaling, G51.1/G50.1 mirror, G16/G15 polar
  *   offsets    G54-G59, G52 (local shift), G92/G92.1/G92.2/G92.3, G10 L2/L20 (work offsets),
@@ -36,6 +36,7 @@ typedef struct {
 	int arc;             /* != 0: chord of arc #arc (lets the planner keep speed) */
 	double value;        /* S rpm, dwell s, tool number */
 	int ival;            /* spindle 0/3/4, coolant mask (1 flood, 2 mist, 4 aux), pause kind */
+	float tol;           /* G1: path tolerance, mm; < 0 = planner.path_tol, 0 = exact (jogs, G61) */
 } gc_op_t;
 
 /* cutter compensation: an element of the path (programmed, or compensated on its way out) */
@@ -64,6 +65,7 @@ typedef struct {
 	double feed_rev, invf, bfeed; /* G95 mm/rev, G93 1/min, the feed of the move being built */
 	bool arc_abs;                 /* G90.1: I J K are absolute */
 	bool exact;                   /* G61: stop at the end of every move */
+	double path_tol;              /* G64 P: path tolerance, mm; -1 = planner.path_tol */
 	int ccomp;                    /* 40, or 41/42 accepted and ignored (Settings > G-code) */
 	int tlo_code;                 /* 43, 44, 49 */
 	double tlo;                   /* active tool length offset, mm, added to Z (0 unless Settings > G-code says so) */
