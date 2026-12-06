@@ -700,7 +700,7 @@ says why. An unknown G code refuses; an unknown M code warns.
 | Code | Here |
 |---|---|
 | G0, G1, G2, G3 | rapid, line, arcs (I J K or R; G17/G18/G19 planes; helix with the third axis) |
-| G4 | dwell: `X` in seconds, or `P` in seconds or milliseconds (*Settings › G-code › G4 P*; a P of 100 s or more warns) |
+| G4 | dwell: `X` in seconds, or `P` in seconds or milliseconds. *Settings › G-code › G4 P* chooses: **Automatic** (default: a whole P of 100 or more is milliseconds, anything else seconds, so `G4 P1000` is 1 s and `G4 P1.5` is 1.5 s), Seconds (a P of 100 s or more warns) or Milliseconds. A negative time is refused (the original software's "wait for Start": use M0) |
 | G9, G61 / G64 | exact stop for one block / for every block (the machine stops at the end of each move); G64 back to blending |
 | G17 G18 G19 | arc plane |
 | G20 G21 | inch / mm |

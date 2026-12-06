@@ -59,7 +59,7 @@ typedef struct {
 	int tc_mode;               /* M6: 0 pause + change by hand, 1 tool-change macro, 2 ignore */
 	int tc_where;              /* by hand: 0 Z up to safe height where it is, 1 the tool-change position */
 	double tc_return_pct;
-	int gc_dwell_ms;           /* G4 P / cycle P: 0 seconds, 1 milliseconds (Fanuc) */
+	int gc_dwell_ms;           /* G4 P / cycle P: 0 seconds, 1 milliseconds (Fanuc, stock DDCS), 2 automatic (a whole P >= 100 is ms) */
 	int gc_tlo;                /* G43/G44: 0 ignored (Z touched off per tool), 1 the Tools table length */
 	int gc_cutcomp;            /* G41/G42: 0 refuse the program, 1 ignore (path already compensated in CAM), 2 compensate; default 0 */
 	bool gc_block_delete;      /* skip blocks that start with / */

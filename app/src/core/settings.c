@@ -23,7 +23,7 @@ static const char *const IN_PORTS[] = { "-", "IN01", "IN02", "IN03", "IN04", "IN
 static const char *const OUT_PORTS[] = { "-", "OUT1", "OUT2", "OUT3", NULL };
 /* named as on the connector (the back of the unit lists XP+/XP-/XD+/XD- per axis) */
 static const char *const AXIS_OUTS[] = { "-", "X (XP/XD)", "Y (YP/YD)", "Z (ZP/ZD)", "A (AP/AD)", NULL };
-static const char *const DWELLS[] = { "Seconds (G4 P1.5 = 1.5 s)", "Milliseconds (Fanuc: G4 P1500 = 1.5 s)", NULL };
+static const char *const DWELLS[] = { "Seconds (G4 P1.5 = 1.5 s)", "Milliseconds (Fanuc: G4 P1500 = 1.5 s)", "Automatic (whole P of 100 or more = ms)", NULL };
 static const char *const TLOS[] = { "Ignore: Z is touched off per tool", "Apply the Tools table length", NULL };
 static const char *const CUTCOMPS[] = { "Refuse the program", "Ignore: path already compensated (CAM wear mode)", "Compensate: radius = Tools table diameter / 2", NULL };
 static const char *const LEVELS[] = { "low", "high", NULL };
@@ -134,7 +134,7 @@ const setting_desc_t SETTINGS[] = {
 	{ "probe.clearance", "Probe", "Edge and corner macros: out beside the edge", "mm", ST_DBL, O(probe_clear), 1, 100, DEC_POS, 0, 1, 0 },
 	{ "probe.depth", "Probe", "Edge and corner macros: down below the top", "mm", ST_DBL, O(probe_depth), 0.5, 100, DEC_POS, 0, 1, 0 },
 	{ "probe.dir_radius", "Probe", "Directional probe: radius last entered", "mm", ST_DBL, O(probe_dir_r), 0, 50, DEC_TOOL, 0, 1, 0 },
-	{ "gcode.dwell_p", "G-code", "G4 P / drilling cycle P in", "", ST_ENUM, O(gc_dwell_ms), 0, 1, 0, DWELLS, 1, 0 },
+	{ "gcode.dwell_p", "G-code", "G4 P / drilling cycle P in", "", ST_ENUM, O(gc_dwell_ms), 0, 2, 0, DWELLS, 1, 0 },
 	{ "gcode.tool_length", "G-code", "G43 / G44 tool length", "", ST_ENUM, O(gc_tlo), 0, 1, 0, TLOS, 1, 0 },
 	{ "gcode.cutter_comp", "G-code", "G41 / G42 cutter compensation", "", ST_ENUM, O(gc_cutcomp), 0, 2, 0, CUTCOMPS, 1, 0 },
 	{ "gcode.block_delete", "G-code", "Block delete: skip lines that start with /", "", ST_BOOL, O(gc_block_delete), 0, 1, 0, 0, 1, 0 },
@@ -180,6 +180,7 @@ void settings_defaults(settings_t *s)
 	 * G41/G42 + D on a path that is already offset, and compensating by the full table radius
 	 * would then cut a tool radius wrong without a warning */
 	s->gc_cutcomp = 0;
+	s->gc_dwell_ms = 2;                                      /* issue #3: a stock / Fanuc G04 P1000 must not become 1000 s */
 	/* probe: no input until one is chosen; a slow, short, two-touch search (the input is read
 	 * every 10 ms and the FPGA has ~30 ms queued, so the feed sets accuracy and overtravel) */
 	s->probe_port = 0; s->probe_level_high = false;

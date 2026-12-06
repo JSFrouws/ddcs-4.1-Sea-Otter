@@ -151,6 +151,17 @@ void test_fanuc(void)
 	CHECK(n == 1 && o[0].kind == OP_DWELL && o[0].value == 1.5);
 	n = run("G4 P2\n");
 	CHECK(n == 1 && o[0].value == 2);
+	/* issue #3: the original DDCS software (and Fanuc) read G04 P as milliseconds, so a stock
+	 * G04 P1000 (1 s) must not become a 1000 s dwell without an error. Automatic (the
+	 * default): a whole P of 100 or more is ms, anything else seconds */
+	CHECK(SET.gc_dwell_ms == 2);
+	n = run("G04 P1000\n");
+	CHECK(n == 1 && o[0].value == 1.0 && !g.warn[0]);
+	n = run("G4 P1500\nG4 P0.5\nG4 P99\nG4 P100\nG4 P250.5\n");
+	CHECK(n == 5 && o[0].value == 1.5 && o[1].value == 0.5 && o[2].value == 99 && fabs(o[3].value - 0.1) < 1e-12 && o[4].value == 250.5);
+	n = run("G0 Z5\nG82 X0 Z-1 R1 P250 F100\n");
+	CHECK(n == 6 && o[4].kind == OP_DWELL && fabs(o[4].value - 0.25) < 1e-12);
+	SET.gc_dwell_ms = 0;                                    /* seconds, as written: warns from 100 s */
 	n = run("G4 P1500\n");
 	CHECK(n == 1 && o[0].value == 1500 && warned("Fanuc P is ms"));
 	SET.gc_dwell_ms = 1;
@@ -158,6 +169,38 @@ void test_fanuc(void)
 	CHECK(o[0].value == 1.5);
 	CHECK(n == 7 && o[5].kind == OP_DWELL && fabs(o[5].value - 0.25) < 1e-12);
 	SET.gc_dwell_ms = 0;
+	/* the stock "wait for Start" (G04 P-1, how its M0 is written) is refused, never skipped */
+	CHECK(run("G04P-1\n") < 0 && strstr(g.err, "use M0"));
+
+	/* the stock DDCS macro dialect is refused with a message that says what to write (it is
+	 * never half-run: its variable numbers mean other things here) */
+	CHECK(run("IF#1405==0GOTO3\nN3\n") < 0 && strstr(g.err, "IF needs [ ]"));
+	CHECK(run("IF #60<=#5 GOTO1\n") < 0 && strstr(g.err, "IF needs [ ]"));
+	CHECK(run("MarcoDialog \"M6.rc\"\n") < 0 && strstr(g.err, "MarcoDialog"));
+	CHECK(run("#1=1\n#2=2\nG1X#1+#2 F100\n") < 0 && strstr(g.err, "needs [ ]"));
+	CHECK(run("#20=#1-#1500\n") < 0 && strstr(g.err, "stock DDCS system variable"));
+	CHECK(run("#1651=1\n") < 0 && strstr(g.err, "stock DDCS system variable"));
+	CHECK(run("#60=1\n") < 0 && strstr(g.err, "#1-#33"));
+	n = run("#1=1\n#2=2\nG1 X[#1+#2] F100\nIF [#1 EQ 1] GOTO 3\nG1 X9\nN3 G1 Y1\n");
+	CHECK(n == 2 && o[0].end[0] == 3 && o[1].end[1] == 1);
+
+	/* a line that does not fit: words would be lost, so it refuses; a long comment is fine */
+	{
+		static char big[900];
+		memset(big, ' ', sizeof big);
+		memcpy(big, "G1 X1 F100", 10); strcpy(big + 600, "Y5\n");
+		CHECK(run(big) < 0 && strstr(g.err, "line longer than"));
+		memset(big, 'x', sizeof big);
+		memcpy(big, "G1 X1 F100 (", 12); strcpy(big + 700, ")\nG1 Y2\n");
+		n = run(big);
+		CHECK(n == 2 && o[0].end[0] == 1 && o[1].end[1] == 2);
+		memcpy(big, "G1 X1 F100 ;", 12); strcpy(big + 700, " Y7\nG1 Y2\n");
+		n = run(big);
+		CHECK(n == 2 && o[1].end[1] == 2);
+		memset(big, 'x', sizeof big);
+		memcpy(big, "G1 X1 F100 (", 12); strcpy(big + 700, ") Y5\n");
+		CHECK(run(big) < 0 && strstr(g.err, "line longer than"));
+	}
 
 	/* --- warnings: accepted codes, every distinct one listed --- */
 	n = run("G17 G21 G40 G49 G80 G64 G15 G50 G69 G97 G67\nG5.1 Q1\nG8 P1\nM19\nM48\nG0 X1\n");
