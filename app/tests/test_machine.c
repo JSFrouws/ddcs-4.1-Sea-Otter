@@ -326,9 +326,77 @@ static void test_pacing(void)
 	CHECK(C.pos_faults == 0);
 }
 
+/* Issue #2 (seen in the simulator at 48df9a7, with the old step-burst emitter): the homing
+ * search advanced the commanded position every tick while bursts were deferred, so the
+ * command ran ever further ahead of the motor - 30 mm past the switch after a 300 mm search,
+ * onto the mechanical stop, and the search budget ran out before the axis arrived. In block
+ * mode the FPGA's queue is the clock: the command is at most the queue (queue_ms) ahead,
+ * whatever the distance. This homes from the power-up position (X 464, Y 274 mm: the
+ * issue's cases) with the real 50 ms queue and holds the motor to that. */
+static void test_home_search_lag(void)
+{
+	SUITE("homing search: commanded position stays with the motor (issue #2)");
+	fx_reset();
+	SET.queue_ms = 50;
+	double over[NAXES] = { 0 }, lag[NAXES] = { 0 }, start_mm[NAXES], search_s[NAXES] = { 0 };
+	for (int a = 0; a < NAXES; a++) start_mm[a] = sim_pos_mm(a);
+	CHECK(act(C_HOME, NULL, SRC_PANEL));
+	for (int t = 0; t < 120000; t += 10) {
+		fx_run(10);
+		int32_t cnt[NAXES];
+		fpga_positions(C.mo.f, cnt);
+		for (int a = 0; a < 3; a++) {
+			double p = sim_pos_mm(a);                      /* the sim's physical frame: switch at 0 */
+			if (SIM.switch_side[a]) over[a] = fmax(over[a], SIM.switch_side[a] < 0 ? -p : p);
+			if (C.mo.home.on && C.mo.home.axis == a) {
+				lag[a] = fmax(lag[a], fabs((double)(C.mo.steps[a] - cnt[a])) / SET.ax[a].steps_per_mm);
+				if (C.mo.home.phase == 0) search_s[a] += 0.010;
+			}
+		}
+		if (motion_idle(&C.mo) && C.m == M_IDLE) break;
+	}
+	CHECK(C.homed);
+	CHECK(SIM.crashes == 0);                               /* never onto the mechanical stop (3 mm past the switch) */
+	for (int a = 0; a < 3; a++) {
+		const axis_set_t *s = &SET.ax[a];
+		double v = s->home_search / 60.0;
+		/* what may still be travelled after the switch trips: the queue, one sample, and the
+		 * braking ramp (acceleration + its jerk ramp-in) */
+		double ramp = SET.jog_jerk > 0 ? v * s->accel / SET.jog_jerk : 0;
+		double bound = v * (SET.queue_ms / 1000.0 + 0.020) + v * v / (2 * s->accel) + ramp;
+		double dist = fabs(start_mm[a]);
+		printf("  %c: searched %.0f mm in %.1f s (%.1f s at the search speed), command at most %.2f mm ahead, %.2f mm past the switch (bound %.2f)\n",
+			AXIS_CH[a], dist, search_s[a], dist / v, lag[a], over[a], bound);
+		CHECK(lag[a] <= v * (SET.queue_ms / 1000.0 + 0.020) + 0.01);    /* the queue, not the distance */
+		CHECK(over[a] <= bound);
+		CHECK(search_s[a] <= dist / v * 1.02 + 1.0);         /* the motor really runs at the search speed */
+	}
+
+	/* the other half of the issue: a search that runs out of its budget (no switch) must end
+	 * with the axis braked right there - the budget is what the motor travelled, and nothing
+	 * coasts on afterwards */
+	SIM.switch_side[AX_X] = 0;
+	SIM.hard_lo[AX_X] = (int64_t)(-5000 * 2000.0);
+	arg_t hx = { .kind = 1, .axis = AX_X };
+	double from = sim_pos_mm(AX_X), budget = fabs(SET.ax[AX_X].soft_max - SET.ax[AX_X].soft_min) + 100;
+	CHECK(act(C_HOME, &hx, SRC_PANEL));
+	for (int t = 0; t < 120000 && C.mo.home.on; t += 10) fx_run(10);
+	CHECK(!C.mo.home.on && !C.homed);
+	fx_run(1000);                                          /* braking and the queue: well under a second */
+	double at = sim_pos_mm(AX_X);
+	fx_run(2000);
+	double v = SET.ax[AX_X].home_search / 60.0;
+	printf("  no switch: stopped after %.1f mm (budget %.0f mm), then moved %.4f mm more\n", fabs(at - from), budget, fabs(sim_pos_mm(AX_X) - at));
+	CHECK(fabs(at - from) <= budget + v * v / (2 * SET.ax[AX_X].accel) + v * 0.1);
+	CHECK(fabs(at - from) >= budget - 1);
+	CHECK_NEAR(sim_pos_mm(AX_X), at, 1e-9);
+	CHECK(SIM.crashes == 0);
+}
+
 void test_machine(void)
 {
 	test_scale_safety();
+	test_home_search_lag();
 	test_jog_ramp_outputs();
 	test_wheel_follow_zone();
 	test_pacing();
