@@ -25,8 +25,9 @@ static const uint32_t ALLOW[M__N] = {
 	[M_MOVE]    = B(C_PAUSE) | B(C_STOP) | B(C_ESTOP_IN) | B(C_LIMIT_HIT) | B(C_DONE) | B(C_OVERRIDE),
 	[M_HOMING]  = B(C_PAUSE) | B(C_STOP) | B(C_ESTOP_IN) | B(C_DONE),
 	[M_PROBING] = B(C_PAUSE) | B(C_STOP) | B(C_ESTOP_IN) | B(C_DONE),
-	[M_RUN]     = B(C_PAUSE) | B(C_STOP) | B(C_OVERRIDE) | B(C_ESTOP_IN) | B(C_LIMIT_HIT) | B(C_DONE) | B(C_COOLANT) | B(C_TOOL_READY),
-	[M_HOLD]    = B(C_START) | B(C_STOP) | B(C_OVERRIDE) | B(C_ESTOP_IN) | B(C_COOLANT),
+	[M_RUN]     = B(C_PAUSE) | B(C_STOP) | B(C_OVERRIDE) | B(C_ESTOP_IN) | B(C_LIMIT_HIT) | B(C_DONE) | B(C_COOLANT) | B(C_TOOL_READY) |
+	              B(C_SPINDLE),                        /* the spindle: by hand in a TryCut only, see can() */
+	[M_HOLD]    = B(C_START) | B(C_STOP) | B(C_OVERRIDE) | B(C_ESTOP_IN) | B(C_COOLANT) | B(C_SPINDLE),
 	[M_LIMIT]   = B(C_JOG) | B(C_HOME) | B(C_STOP) | B(C_DRIVES_OFF) | B(C_ESTOP_IN) | B(C_LIMIT_CLEAR) | B(C_LIMIT_HIT) |
 	              B(C_EDIT_TABLE) | B(C_EDIT_SETTING) | B(C_OVERRIDE) | B(C_LOAD),
 	[M_TOOL]    = B(C_JOG) | B(C_TOUCHOFF) | B(C_START) | B(C_PAUSE) | B(C_STOP) | B(C_ESTOP_IN) | B(C_LIMIT_HIT) |
@@ -41,7 +42,7 @@ static const char *const WHY[M__N] = {
 	[M_HOMING] = "Homing in progress - Reset stops it",
 	[M_PROBING] = "Probing in progress - Reset stops it",
 	[M_RUN] = "Program running - directional controls are locked (Pause, Reset, overrides)",
-	[M_HOLD] = "On hold - Start resumes, Reset stops; jogging stays locked",
+	[M_HOLD] = "On hold - Start resumes, Stop ends the run; jogging stays locked",
 	[M_LIMIT] = "Limit switch active - jog off it first (other axes are free)",
 	[M_TOOL] = "Tool change - jog / touch off, Start goes back to the program, Reset stops it",
 };
@@ -185,6 +186,16 @@ const char *can(cmd_t c, const arg_t *a, src_t src)
 		break;
 	case C_PAUSE:
 		if (C.m == M_TOOL && motion_idle(&C.mo)) return "Nothing to pause";
+		break;
+	case C_SPINDLE:
+		/* while a program runs or holds (owner 2026-12-09): in a TryCut the program's M3 / M5 do
+		 * nothing, so the spindle key is the operator's; in a real run the key must not be able
+		 * to stop the spindle under a cut. Panel only: over the API it is refused as before. */
+		if (C.m == M_RUN || C.m == M_HOLD) {
+			if (src != SRC_PANEL || C.hold_move) return WHY[C.m];
+			if (C.macro_on || C.run_mode != ARM_TRYCUT)
+				return "The program controls the spindle during a run - by hand only in a TryCut, or after Pause and Stop";
+		}
 		break;
 	case C_PROBE: {
 		static macro_t m;
@@ -572,7 +583,7 @@ static void effect(cmd_t c, const arg_t *a, mstate_t from, src_t src)
 		break;
 	case C_PAUSE:
 		C.hold_move = from == M_MOVE;
-		if (from == M_RUN) { motion_hold(&C.mo, true); if (src != SRC_MACHINE) ctl_toast(false, "Feed hold - Start resumes, Reset stops"); }
+		if (from == M_RUN) { motion_hold(&C.mo, true); if (src != SRC_MACHINE) ctl_toast(false, "Feed hold - Start resumes, Stop ends the run"); }
 		else if (from == M_MOVE) {                      /* user 2026-10-23: a paused Goto 0 resumes with Start */
 			motion_hold(&C.mo, true);
 			snprintf(C.pause_msg, sizeof C.pause_msg, "%.40s on hold  ·  F1 Start continues  ·  F3 Reset stops", C.move_name);

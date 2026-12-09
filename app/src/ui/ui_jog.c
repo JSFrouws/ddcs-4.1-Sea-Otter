@@ -114,7 +114,7 @@ void jog_sk(sk_t sk[7])
 	sk[2] = (sk_t){ "Drives", C.m == M_OFF ? "Off" : "On", C.m == M_OFF ? COL_RED : COL_GREEN };
 	sk[3] = (sk_t){ "Step", s4 };
 	sk[4] = (sk_t){ "WCS", s5 };
-	sk[5] = (sk_t){ "Spindle", C.spindle ? "on" : "off" };
+	sk[5] = ui_spindle_sk();
 }
 
 static void set_edge(double v, int ctx) { SET.edge_dia = v; settings_save(C.cfg_path); }

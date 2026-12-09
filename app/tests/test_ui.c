@@ -154,7 +154,7 @@ void test_ui(void)
 	CHECK(C.m == M_RUN);
 	ui_key(K_F7); ui_key(K_F2);                      /* F2 = Pause on every screen while moving, menu or not */
 	CHECK(C.m == M_HOLD && U.screen == SCR_FILES);
-	ui_key(K_F3);
+	ui_key(K_F2);                                    /* on hold F2 is Stop: the run ends */
 	CHECK(C.m == M_IDLE);
 	fx_until_idle(5000);                             /* Reset decelerates before it flushes */
 	snap("05_files");
@@ -572,6 +572,144 @@ void test_ui(void)
 		CHECK(ui_pane() == 0);
 		fx_until_idle(30000);
 		CHECK(C.m == M_IDLE);
+		/* A pause while browsing leaves the pane, the mode and the picked line where they are
+		 * (owner, on the machine: browsing far from the running line in a TryCut, Pause, and the
+		 * page went back to the stopped line). Cancel is the way back, not Pause. */
+		{
+			C.armed = ARM_TRYCUT;
+			act(C_LOAD, &ld, SRC_PANEL);
+			U.screen = SCR_RUN; U.pane[SCR_RUN] = 0;
+			ui_render(&fb);
+			ui_key(K_F1);
+			CHECK(C.m == M_RUN && C.run_mode == ARM_TRYCUT);
+			for (int i = 0; i < 9000 && C.m == M_RUN && ctl_cur_line() < 150; i++) { fx_run(10); if (i % 10 == 0) ui_render(&fb); }
+			CHECK(C.m == M_RUN && ctl_cur_line() >= 150);
+			ui_render(&fb);
+			ui_key(K_TAB); ui_key(K_ENTER);
+			CHECK(ui_pane() == 1 && U.run_nav);
+			pendant_t q = { .held = true, .axis = -1, .mult = 100 };
+			ui_pendant(&q, 0); C.pend.mult = 100;
+			ui_pendant(&q, 4);                                  /* X100: a hundred lines back */
+			q.held = false; ui_pendant(&q, 0);
+			for (int i = 0; i < 3; i++) ui_key(K_XM);
+			int at = U.prog_line;
+			CHECK(at < ctl_cur_line() - 100 && at > 0);
+			ui_render(&fb);
+			ui_key(K_F2);                                       /* Pause */
+			bool stay = true, held = false;
+			for (int i = 0; i < 300; i++) {
+				fx_run(10); ui_render(&fb);
+				stay = stay && ui_pane() == 1 && U.prog_line == at && U.run_nav && (C.m == M_HOLD || C.m == M_RUN);
+				held = held || C.m == M_HOLD;
+			}
+			CHECK(held && C.m == M_HOLD);
+			CHECK(stay);
+			CHECK(ui_pane() == 1 && U.prog_line == at && !run_following());
+			int bar = 0;                                        /* the stopped line is not what is shown */
+			for (int y = BODY_Y; y < SCR_H - SK_H; y++) bar += fb.px[y * SCR_W + 312] == curc;
+			CHECK(bar == 0);
+			snap("13e_pause_while_browsing");
+			ui_key(K_YM); CHECK(U.prog_line == at + 1);         /* still browsing */
+
+			/* TryCut: the spindle key is the operator's, on hold and running (M3 / M5 do nothing
+			 * there); over the API it stays refused */
+			CHECK(!C.spindle && ui_spindle_sk().on != SK_OFF);
+			ui_key(K_F6); CHECK(C.spindle && C.m == M_HOLD);
+			ui_key(K_F6); CHECK(!C.spindle);
+			ui_key(K_F6); CHECK(C.spindle);
+			CHECK(can(C_SPINDLE, NULL, SRC_API) != NULL);
+			ui_key(K_F1);                                       /* Start: on, the spindle stays as set */
+			CHECK(C.m == M_RUN && C.spindle);
+			ui_render(&fb);
+			CHECK(ui_pane() == 0 && !U.run_nav);
+			ui_key(K_F6); CHECK(!C.spindle && C.m == M_RUN);
+			ui_key(K_F6); CHECK(C.spindle && ui_spindle_sk().on != SK_OFF);
+
+			/* Reset does not stop a running program: Pause comes first */
+			int ln = ctl_cur_line();
+			CHECK(run_reset_locked());
+			ui_key(K_F3);
+			CHECK(C.m == M_RUN && strstr(C.msg, "Pause first (F2)") && !C.rewind_ask);
+			for (int i = 0; i < 2000 && C.m == M_RUN && ctl_cur_line() < ln + 5; i++) fx_run(10);
+			CHECK(C.m == M_RUN && ctl_cur_line() >= ln + 5 && C.spindle);   /* it ran on */
+			/* on hold: Reset asks for line 1 straight away, any other key drops the question;
+			 * F2 is Stop there - IDLE, the resume point at the stopped line, the spindle off */
+			ui_key(K_F2);
+			for (int i = 0; i < 300 && C.m != M_HOLD; i++) fx_run(10);
+			CHECK(C.m == M_HOLD && !run_reset_locked() && run_reset_rewinds());
+			ui_key(K_F3);
+			CHECK(C.m == M_HOLD && run_rewind_asking() && strstr(C.msg, "go back to line 1"));
+			ui_render(&fb);
+			snap("13f_hold_reset_asks");
+			ui_key(K_XP);
+			CHECK(C.m == M_HOLD && !C.rewind_ask);
+			ln = ctl_cur_line();
+			ui_key(K_F2);
+			CHECK(C.m == M_IDLE && C.resume_line == ln && ln > 150 && !C.spindle);
+			fx_until_idle(5000);
+			/* ... and Reset twice on hold ends the run at line 1 */
+			U.pane[SCR_RUN] = 0;
+			ui_key(K_F1);
+			CHECK(C.m == M_RUN);
+			for (int i = 0; i < 9000 && C.m == M_RUN && ctl_cur_line() < ln + 3; i++) fx_run(10);
+			ui_key(K_F6); CHECK(C.spindle);
+			ui_key(K_F2);
+			for (int i = 0; i < 300 && C.m != M_HOLD; i++) fx_run(10);
+			CHECK(C.m == M_HOLD);
+			ui_key(K_F3); CHECK(C.m == M_HOLD && run_rewind_asking());
+			ui_key(K_F3);
+			CHECK(C.m == M_IDLE && C.resume_line == -1 && C.work_done == -1 && U.prog_line == 0 && !C.spindle);
+			fx_until_idle(5000);
+
+			/* a spindle switched on by hand goes off when the TryCut finishes, and on an E-stop */
+			const char *sp = "G21 G90 G54\nG0 X10 Y10\nM3 S9000\nG1 X12 F900\nG1 X10\nM5\nG1 X12\nM30\n";
+			arg_t l3 = { .path = "short.nc", .text = sp, .len = strlen(sp) };
+			act(C_LOAD, &l3, SRC_PANEL);
+			ui_key(K_F1);
+			CHECK(C.m == M_RUN && !C.spindle);
+			ui_key(K_F6); CHECK(C.spindle);
+			fx_until_idle(60000);
+			CHECK(C.m == M_IDLE && !C.spindle && C.work_done == C.prog.nlines - 1);
+			C.work_done = -1;
+			ui_key(K_F1);
+			CHECK(C.m == M_RUN);
+			ui_key(K_F6); CHECK(C.spindle);
+			SIM.ext_estop = true; fx_run(30);
+			CHECK(C.m == M_ESTOP && !C.spindle);
+			CHECK(ui_spindle_sk().on == SK_OFF);                /* nothing to switch in an E-stop: greyed out */
+			SIM.ext_estop = false; fx_run(30);
+			act(C_DRIVES_ON, NULL, SRC_PANEL);
+			fx_until_idle(5000);
+			CHECK(C.m == M_IDLE);
+			C.resume_line = -1; C.work_done = -1;
+
+			/* a real run: the key cannot switch the spindle, running or on hold, and says why */
+			C.armed = ARM_RUN;
+			act(C_LOAD, &ld, SRC_PANEL);
+			ui_key(K_F1);
+			CHECK(C.m == M_RUN && C.run_mode == ARM_RUN);
+			C.spindle = true;                                   /* as after the program's M3 */
+			CHECK(ui_spindle_sk().on == SK_OFF);
+			ui_key(K_F6);
+			CHECK(C.spindle && strstr(C.msg, "The program controls the spindle"));
+			ui_render(&fb);
+			snap("13g_run_reset_spindle_off_keys");
+			ui_key(K_F2);
+			for (int i = 0; i < 300 && C.m != M_HOLD; i++) fx_run(10);
+			CHECK(C.m == M_HOLD);
+			ui_key(K_F6);
+			CHECK(C.spindle && strstr(C.msg, "The program controls the spindle") && ui_spindle_sk().on == SK_OFF);
+			ui_render(&fb);
+			snap("13h_hold_stop_key");
+			ui_key(K_F2);                                       /* Stop */
+			CHECK(C.m == M_IDLE && !C.spindle);
+			fx_until_idle(5000);
+			CHECK(ui_spindle_sk().on != SK_OFF);                /* stopped: the key is free again */
+			ui_key(K_F6); CHECK(C.spindle);
+			ui_key(K_F6); CHECK(!C.spindle);
+			C.resume_line = -1; C.work_done = -1;
+			U.pane[SCR_RUN] = 0; U.rjmode = 0;
+		}
 		SET.remote_start = rs0;
 		C.armed = armed0; U.view.iso = iso0; U.view.saver = sav0;
 		C.resume_line = -1; C.work_done = -1;

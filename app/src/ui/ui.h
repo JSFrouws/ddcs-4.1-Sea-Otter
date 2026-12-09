@@ -81,6 +81,7 @@ enum { LED_START = 1, LED_PAUSE = 2, LED_RESET = 4, LED_SPINDLE = 8, LED_SHIFT =
  * orange instead of "on" in the second line (owner 2026-11-08). Not for machine states such as
  * the spindle or an output, which have their LED or their own on/off. */
 typedef struct { const char *label, *sub; uint16_t subc; uint8_t on; } sk_t;
+#define SK_OFF 2                                           /* sk_t.on: the key does nothing right now - drawn greyed out */
 #define COL_ACTIVE RGB(0xd8, 0x74, 0x10)                   /* an active soft key or side button */
 int ui_pane(void);                                 /* index of the focused pane */
 int ui_npanes(scr_t s);
@@ -116,6 +117,11 @@ bool jog_key_axis(pkey_t k, int *axis, int *dir);   /* X- X+ Y+ Y- Cancel(Z+) En
 bool run_jog_allowed(void);  /* the Run page's jog pane: only while no program runs */
 bool run_jog_pane(void);     /* on the Run page, in its jog pane */
 bool run_following(void);    /* running and not browsing: the Program pane follows the running line */
+bool run_rewind_asking(void); /* "back to line 1?" is waiting for the second Reset */
+void run_rewind_press(void);  /* Reset when stopped, or on a paused program: asks, the second press goes to line 1 */
+bool run_reset_locked(void);  /* a program is running: the panel's Reset does nothing, Pause comes first */
+bool run_reset_rewinds(void); /* a program is paused: Reset asks "back to line 1?" instead of stopping */
+sk_t ui_spindle_sk(void);     /* the Spindle soft key: greyed out where the key is refused */
 void run_probe_poll(void);   /* a directional probe done: ask the value of the touch point */
 bool ui_edit_modal(void);                           /* an edit dialog is up: the pendant never jogs */
 int ui_pend_axis(void);

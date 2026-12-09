@@ -64,8 +64,8 @@ Remote access with a password: [ssh-setup.md](ssh-setup.md).
 | **Enter / Select / Modify** | Open / accept / edit the focused item |
 | **Cancel** | Back / discard |
 | **F1 Start** | Start or resume the program |
-| **F2 Pause** | Feed hold on **every** screen while something moves |
-| **F3 Reset** | Stop on **every** screen. Also switches the drives on after DRIVES OFF |
+| **F2 Pause** | Feed hold on **every** screen while something moves. Once the program is on hold the key reads **Stop**: it ends the run and keeps the resume point |
+| **F3 Reset** | Stops a jog, homing, a Goto move, a macro, probing or a tool change on **every** screen. It does **not** stop a running program (the key is greyed out: Pause first); on a paused program it asks *back to line 1?*. Also switches the drives on after DRIVES OFF |
 
 **The screen menu** (Page R, then):
 
@@ -84,7 +84,7 @@ Jog isn't in the menu: **Mode** goes there directly. While something moves, F2 a
 | Jog | Home | **Safe Z** (Z up only) | Drives | Step size back | WCS back | Coolant on/off |
 | Work | | | | **Job: none** (clears every JOB mark) | | |
 
-A running program still pauses with F2 and resets with F3, Shift or not.
+A running program still pauses with F2, Shift or not (F3 Reset does nothing to it: § 3.5).
 
 **Message box.** Someone working remotely can put an instruction on the screen over the
 network (amber box above the soft keys, on whatever screen you are on, headed *MESSAGE FOR
@@ -212,7 +212,7 @@ neither stops a jog nor reads as "already touching" at the next probing move.
 | Armed | What happens |
 |---|---|
 | **Run** | The real job |
-| **TryCut** | Spindle off; Z goes once to the **clearance level** (work Z0 + Safe Z) and stays there. The machine flies the whole path in the air |
+| **TryCut** | Spindle off; Z goes once to the **clearance level** (work Z0 + Safe Z) and stays there. The machine flies the whole path in the air. The program's M3 / M5 do nothing; **F6 Spindle** switches it by hand, running or paused, and it goes off when the TryCut finishes, is stopped or hits an E-stop |
 | **Simulate** | Nothing moves. The position readout turns **orange**: those coordinates are fictitious. Afterwards the real position is shown again. M0/M1/M6 pauses still stop it, just like a real run |
 
 **F1 Start**. A program started over the network counts down on the panel first
@@ -297,8 +297,19 @@ neither stops a jog nor reads as "already touching" at the next probing move.
 - **No program loaded**: the listing says so. Enter or Select picks nothing.
 - **M0 / M1**: the machine holds with a message; **F1 Start** continues.
 - **M6** (tool change): see § 3.7.
-- **F2 Pause** = feed hold (F1 resumes). **F3 Reset** stops; the lines done so far are
-  remembered.
+- **F2 Pause** = feed hold. On hold, **F1 Start** continues and F2 has become **Stop**:
+  it ends the run. The machine is idle again, the stopped line is the resume point (§ 3.6),
+  and what a hold blocks is free: picking a resume line, the spindle, jogging.
+- **F3 Reset does not stop a running program** (2026-12-09). While it runs the key is greyed
+  out and a press only says *Pause first (F2)*. A running program is stopped from the panel
+  with **F2 Pause, then F2 Stop**, or with the **E-stop**. On a paused program Reset asks
+  *back to line 1?* at once: a second Reset within 5 s ends the run and goes back to line 1,
+  any other key keeps the hold. Everything else Reset still stops as before: a jog, homing, a
+  Goto move, a macro, probing, a tool change; and it still cancels a start countdown.
+- **F6 Spindle during a run**: in a **TryCut** the key switches the spindle on and off by
+  hand, running or paused. In a real run (and in Simulate) the key is greyed out and refused,
+  running or paused: the program controls the spindle, and a key that could stop it under a
+  cut would break the tool. Pause, then Stop, and the key is free again.
 
 ### 3.5a Jogging from the Run page (the jog pane)
 While **no program runs**, **Tab** has a third stop after Toolpath and Program: the
@@ -330,13 +341,13 @@ toolpath: the arrows move the machine only after a deliberate Tab. Here:
   still jog. F5 ends it. An E-stop or a stop switches the free outputs off.
 
 ### 3.6 Resume after a stop
-**Start continues where the program stopped.** After Reset, an E-stop or a limit, the
+**Start continues where the program stopped.** After Stop (F2 on hold), an E-stop or a limit, the
 stopped line becomes the resume point. Start rebuilds the state there (WCS, F, S, tool,
 coolant) and approaches it: Z up, XY across, then down.
 
 - **Back to the beginning** takes **two** Resets. The first asks *"Go back to the
   BEGINNING (line 1)?"* in an amber banner. A second Reset within 5 s confirms; any other key keeps
-  the line.
+  the line. On a paused program the same two Resets end the run and go back to line 1.
 - **Another line**: Run → **Tab** → Program, pick it (**Y±** one line, **X±** ten), **Select**.
   Or **Shift + F5 Goto line**: type the line number in the digit editor. Beside it, a list
   shows good places to continue from. These are the program's **sections** (comment lines that start a

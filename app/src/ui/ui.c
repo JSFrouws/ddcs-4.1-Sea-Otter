@@ -126,8 +126,13 @@ static void run_follow(void)
 	mstate_t m = C.m;
 	if (m == M_RUN && last != M_RUN) { U.pane[SCR_RUN] = 0; U.rjmode = 0; U.run_nav = false; U.dirty = true; }
 	if (m == M_HOLD && last == M_RUN && !U.run_nav && C.prog.loaded) U.prog_line = CLAMP(ctl_cur_line(), 0, C.prog.nlines - 1);
-	if (m != M_RUN) U.run_nav = false;
+	if (m != M_RUN && m != M_HOLD) U.run_nav = false;     /* a pause while browsing keeps pane, mode and line */
 	last = m;
+}
+
+sk_t ui_spindle_sk(void)
+{
+	return (sk_t){ "Spindle", C.spindle ? "on" : "off", 0, can(C_SPINDLE, NULL, SRC_PANEL) ? SK_OFF : 0 };
 }
 
 /* MODE swaps Run and Jog; while a program runs it always returns to it, from any screen
@@ -172,8 +177,13 @@ static void key_do(pkey_t k)
 	bool busy = ctl_busy() || (!motion_idle(&C.mo) && (C.m == M_IDLE || C.m == M_TOOL));   /* a jog in progress counts */
 	if (k == K_F3 && C.m == M_OFF) act(C_DRIVES_ON, NULL, SRC_PANEL);          /* any screen */
 	else if (k == K_F3 && C.m == M_ESTOP) ctl_toast(true, "Release the E-stop first (%s)", C.stop_cause[0] ? C.stop_cause : "E-stop input active");
-	else if (k == K_F2 && busy) act(C_PAUSE, NULL, SRC_PANEL);
+	/* F2: Pause; once on hold it is Stop - the run ends, the resume point stays (owner 2026-12-09) */
+	else if (k == K_F2 && busy) act(C.m == M_HOLD ? C_STOP : C_PAUSE, NULL, SRC_PANEL);
 	else if (k == K_F3 && C.countdown) { C.countdown = 0; ctl_toast(false, "Remote start cancelled"); }
+	/* F3 Reset does not stop a running program: Pause, then Stop, or the E-stop. On a paused
+	 * program it asks "back to line 1?" straight away (owner 2026-12-09) */
+	else if (k == K_F3 && run_reset_locked()) ctl_toast(true, "Pause first (F2)");
+	else if (k == K_F3 && run_reset_rewinds()) run_rewind_press();
 	else if (k == K_F3 && (busy || C.m == M_LIMIT || C.macro_on || C.m == M_TOOL)) act(C_STOP, NULL, SRC_PANEL);
 	else if (k == K_F1 && C.m == M_HOLD) act(C_START, NULL, SRC_PANEL);         /* on hold: Start resumes, any screen */
 	else if (ps && k >= K_F1 && k <= K_F6) ui_goto(PAGE_KEYS[k - K_F1]);
@@ -290,8 +300,11 @@ void ui_render(fb_t *fb)
 	}
 	if (C.m == M_TOOL) sk[2] = (sk_t){ "Reset", "stop program" };
 	if (ctl_busy()) {                       /* while anything moves, F2/F3 are Pause/Reset everywhere */
-		sk[1] = (sk_t){ "Pause", C.m == M_RUN ? "feed hold" : "stop" };
-		sk[2] = (sk_t){ "Reset", "stop" };
+		if (C.m == M_HOLD) sk[1] = (sk_t){ "Stop", C.hold_move ? "end the move" : "end the run" };
+		else sk[1] = (sk_t){ "Pause", C.m == M_RUN || C.m == M_MOVE ? "feed hold" : C.m == M_HOMING ? "ends homing" : "ends probing" };
+		if (run_reset_locked()) sk[2] = (sk_t){ "Reset", "pause first", 0, SK_OFF };
+		else if (run_reset_rewinds()) sk[2] = (sk_t){ "Reset", run_rewind_asking() ? "again = line 1" : "to line 1 (asks)" };
+		else sk[2] = (sk_t){ "Reset", "stop" };
 		if (U.screen != SCR_RUN && !U.pagesel) sk[0] = (sk_t){ NULL, NULL };
 		if (C.m == M_HOLD) sk[0] = (sk_t){ "Start", "resume" };
 	}

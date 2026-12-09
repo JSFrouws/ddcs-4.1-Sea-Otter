@@ -100,17 +100,18 @@ static void banner(fb_t *fb)
 	else if (C.m == M_OFF) { c0 = COL_AMBER; tc = COL_BLACK; snprintf(b, sizeof b, "DRIVES OFF  ·  %s  ·  press RESET to switch the drives on",
 		C.stop_cause[0] ? C.stop_cause : "switched off"); }
 	else if (C.countdown) { c0 = RGB(0x1c, 0x6f, 0xd0); snprintf(b, sizeof b, "REMOTE START in %d s   requested over the API  ·  Reset cancels", C.countdown); }
+	else if (C.rewind_ask && now_ms() - C.rewind_ask < 5000) {   /* before the hold's own message: Reset was pressed on it */
+		c0 = COL_AMBER; tc = COL_BLACK;
+		if (C.m == M_HOLD) snprintf(b, sizeof b, "END the run and go back to the BEGINNING (line 1)?  ·  Press RESET again to confirm  ·  any other key: stay on hold");
+		else snprintf(b, sizeof b, "Go back to the BEGINNING (line 1)?  ·  Press RESET again to confirm  ·  any other key: stay at line %d",
+			(C.resume_line >= 0 ? C.resume_line : C.work_done) + 1);
+	}
 	else if (C.m == M_HOLD && C.pause_msg[0]) { c0 = COL_AMBER; tc = COL_BLACK; snprintf(b, sizeof b, "%s", C.pause_msg); }
 	else if (C.m == M_TOOL) {
 		c0 = COL_AMBER; tc = COL_BLACK;
 		char d[24] = "";
 		if (C.tc_tool >= 1 && C.tc_tool <= NTOOLS && WD.tool[C.tc_tool - 1].dia > 0) { char v[16]; fmt_tool(v, sizeof v, WD.tool[C.tc_tool - 1].dia); snprintf(d, sizeof d, " (Ø%s)", v); }
 		snprintf(b, sizeof b, "TOOL CHANGE  ·  put in T%d%s  ·  Mode = jog, touch off Z if needed  ·  F1 Start = back to the program  ·  F3 Reset stops", C.tc_tool, d);
-	}
-	else if (C.rewind_ask && now_ms() - C.rewind_ask < 5000) {
-		c0 = COL_AMBER; tc = COL_BLACK;
-		snprintf(b, sizeof b, "Go back to the BEGINNING (line 1)?  ·  Press RESET again to confirm  ·  any other key: stay at line %d",
-			(C.resume_line >= 0 ? C.resume_line : C.work_done) + 1);
 	}
 	else if (C.m == M_MOVE && C.move_name[0]) {
 		c0 = RGB(0x1c, 0x6f, 0xd0);
@@ -145,7 +146,7 @@ static void softkeys(fb_t *fb, const sk_t sk[7])
 	for (int i = 0; i < 8; i++) {
 		int x = i * w;
 		if (i) gfx_fill(fb, x, y + 6, 1, SK_H - 12, COL_EDGE);
-		bool dis = U.ed.on && i < 7 && !(moving && (i == 1 || i == 2));
+		bool dis = (U.ed.on && i < 7 && !(moving && (i == 1 || i == 2))) || (i < 7 && sk[i].on == SK_OFF);
 		if (dis) {
 			char f[4]; snprintf(f, sizeof f, "F%d", i + 1);
 			gfx_text_c(fb, &font_12, x + w / 2, y + 2, off, f);
@@ -160,7 +161,7 @@ static void softkeys(fb_t *fb, const sk_t sk[7])
 			continue;
 		}
 		char f[4]; snprintf(f, sizeof f, "F%d", i + 1);
-		if (sk[i].on) {                                   /* an active mode or menu: the whole key orange */
+		if (sk[i].on == 1) {                              /* an active mode or menu: the whole key orange */
 			uint16_t lt = RGB(0xff, 0xe2, 0xad);
 			gfx_fill(fb, x + 2, y + 2, w - 3, SK_H - 3, COL_ACTIVE);
 			gfx_text_c(fb, &font_12, x + w / 2, y + 2, lt, f);

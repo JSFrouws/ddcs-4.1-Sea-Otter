@@ -215,17 +215,25 @@ void run_render(fb_t *fb)
 
 /* going back to line 1 always takes a second Reset (user 2026-10-24): the first one asks */
 static bool rewind_asking(void) { return C.rewind_ask && now_ms() - C.rewind_ask < 5000; }
+bool run_rewind_asking(void) { return rewind_asking(); }
+/* the panel's Reset and a program (not a macro, not a Goto move): running, it does nothing;
+ * paused, it asks for line 1 at once and the second press ends the run there (owner 2026-12-09) */
+bool run_reset_locked(void) { return C.m == M_RUN && !C.macro_on; }
+bool run_reset_rewinds(void) { return C.m == M_HOLD && !C.hold_move && !C.macro_on; }
 static void rewind_press(void)
 {
-	if (ctl_busy() || C.m == M_TOOL) return;
+	bool hold = run_reset_rewinds();
+	if ((ctl_busy() && !hold) || C.m == M_TOOL) return;
 	if (rewind_asking()) {
+		if (hold && !act(C_STOP, NULL, SRC_PANEL)) return;   /* the paused run ends here */
 		C.resume_line = -1; C.work_done = -1; U.prog_line = 0; C.rewind_ask = 0;
 		ctl_toast(false, "Back to the beginning: Start begins at line 1");
 		return;
 	}
 	C.rewind_ask = now_ms();
-	ctl_toast(true, "Back to line 1? Press Reset again to confirm");
+	ctl_toast(true, hold ? "End the run and go back to line 1? Press Reset again" : "Back to line 1? Press Reset again to confirm");
 }
+void run_rewind_press(void) { rewind_press(); }
 
 /* Shift + F5: go to a line - the digit editor, with the program's sections (or its retracts
  * to the usual safe height) listed beside it as likely places to continue from */
@@ -405,7 +413,8 @@ static void jog_pane_sk(sk_t sk[7])
 			sk[i] = (sk_t){ lab[i], role[i] == OR_ENABLE ? "drive enable" : on ? "on" : "off", role[i] == OR_ENABLE ? COL_DIM2 : on ? COL_GREEN : 0 };
 		}
 		sk[4] = (sk_t){ "Outputs", "F5 = done", 0, 1 };
-		sk[5] = (sk_t){ "Spindle", C.spindle ? "on" : "off", C.spindle ? COL_GREEN : 0 };
+		sk[5] = ui_spindle_sk();
+		if (C.spindle && sk[5].on != SK_OFF) sk[5].subc = COL_GREEN;
 		return;
 	}
 	default:
@@ -441,7 +450,7 @@ void run_sk(sk_t sk[7])
 	/* the state it is in, not the next one (user 2026-11-02); F4 cycles 2D -> ISO -> G-code */
 	sk[3] = (sk_t){ "View", U.view.saver ? "G-code" : U.view.iso ? "ISO" : "2D plan" };
 	sk[4] = (sk_t){ "TryCut", s5 };
-	sk[5] = (sk_t){ "Spindle", C.spindle ? "on" : "off" };
+	sk[5] = ui_spindle_sk();
 	if (ui_pane() == 2) jog_pane_sk(sk);
 }
 
