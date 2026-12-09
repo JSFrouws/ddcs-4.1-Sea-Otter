@@ -123,7 +123,7 @@ void ui_view_render(fb_t *fb, int x, int y, int w, int h, bool mini)
 	double jobs = C.prog.code_wcs * 7e5 + WD.active * 1e6 + SET.job_order * 3e5;
 	for (int i = 0; i < NWCS; i++) jobs += (ctl_wcs_in_job(i) ? (i + 1) * 7 : 0) + (i + 1) * (WD.wcs[i].off[0] * 3 + WD.wcs[i].off[1] * 5 + WD.wcs[i].off[2] * 11);
 	double key[19] = { x0, y0, x1, y1, mini, U.view.iso, U.view.yaw, U.view.pitch, U.view.zoom, U.view.panx, U.view.pany,
-		(double)(uintptr_t)pg->text, pg->npv, pg->loaded, U.screen, U.pane[U.screen], jobs, running, running ? C.run_from : -1 };   /* panel focus can tint the background */
+		(double)(uintptr_t)pg->text, pg->npv, pg->loaded, U.screen, 0, jobs, running, running ? C.run_from : -1 };   /* not the pane focus: its border lies outside this rect, and a Tab cost a full redraw (0.5 s on the unit, owner 2026-12-09) */
 	if (x1 <= x0 || y1 <= y0) return;
 	if (!vc.px) vc.px = malloc(SCR_W * SCR_H * 2);
 	int pick = ui_pick_line();
@@ -134,6 +134,16 @@ void ui_view_render(fb_t *fb, int x, int y, int w, int h, bool mini)
 	 * several parts the pick and the part redraw it (each part is coloured differently) */
 	bool same = vc.px && vc.valid && !memcmp(key, vc.key, sizeof key) && vc.done_mode == done_mode && cur >= vc.cur && pick >= vc.pick
 		&& (!multi || (vc.focus == focus && vc.seg == C.job_seg && (running || vc.pick == pick)));
+	/* Scrolling up in the listing needs the whole picture again - half a second on the unit for
+	 * a large program, per line (owner 2026-12-09: "crawling up the G-code lines"). So while
+	 * the cursor is still moving the old picture stays (its orange a little too far), and the
+	 * redraw comes once the cursor has rested. Nothing else is put off. */
+	static int last_pick = -1;
+	static uint64_t pick_t;
+	if (pick != last_pick) { last_pick = pick; pick_t = now_ms(); }
+	bool only_pick = !same && vc.px && vc.valid && !memcmp(key, vc.key, sizeof key) && vc.done_mode == done_mode && cur >= vc.cur
+		&& !multi && pick < vc.pick && pick >= 0;
+	if (only_pick && now_ms() - pick_t < 300) same = true;
 	if (!same) {
 		STALL_WATCH("view:draw", draw_view(fb, x, y, w, h, mini));   /* full draw, without the tool marker */
 		if (!vc.px) return;
