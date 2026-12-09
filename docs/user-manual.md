@@ -172,7 +172,9 @@ Every other key works as usual, F2 Pause and F3 Reset included.
 4. Check with **Goto 0** (Jog F2): Z up to safe height, then XY to 0. A blue banner shows it
    while it moves. **F2 Pause** holds it and **F1 Start** continues it, from any screen.
    **F3 Reset** ends it. **Shift + F2** on Jog is *Safe Z*: Z up only.
-5. Several parts: **Jog F5 WCS** picks G55, G56…; on **Work** mark them **F4 In job**.
+5. Several parts: **Jog F5 WCS** steps to the next work offset (G54 → G55 → … → G59 → G54, the same
+   with Shift). The bottom-right pane of the Jog screen shows all six; the active one, which a
+   touch-off sets, is bright. Not while a program runs or waits at a tool change; on **Work** mark them **F4 In job**.
    Start then cuts **per tool**: everything the first tool does, on every JOB part in turn,
    then **one** tool change, then the second tool on every part, and so on. So 4 parts
    with 3 tools means 3 tool changes, not 12. Between parts Z goes up to the safe height.
@@ -738,7 +740,7 @@ right now, the LEDs and the FPGA position counters. **F6** or **Cancel** goes ba
 | Wheel, dead-man held, switch X/Y/Z/4 | **Jogs** that axis 0.001 / 0.01 / 0.1 mm per count (refused while running) |
 | Quick press of the dead-man (switch OFF) | **Enter** on the focused item |
 | **Jog screen**: dead-man held, switch X/Y/Z/4 | That axis's row lights up in a soft amber (on Jog and Run) and the jog pane is focused: only then does the wheel jog |
-| **Jog screen**: dead-man held, switch OFF | The **Jog setup** pane is focused: the wheel changes the setup (step, WCS, …), never jogs |
+| **Jog screen**: dead-man held, switch OFF | The **Jog setup** pane is focused: the wheel changes the setup (edge Ø, step, jog speed), never jogs |
 | Pendant E-stop | Same as the panel E-stop (§ 4.2) |
 
 The wheel never acts as a jog key. Before this fix, turning it on the Jog screen with the

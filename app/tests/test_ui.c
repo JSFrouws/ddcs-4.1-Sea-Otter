@@ -644,6 +644,25 @@ void test_ui(void)
 			CHECK(ui_sk_alt == 0x48);                           /* and F4: the factory reset */
 			U.screen = SCR_JOG; ui_render(&fb);                 /* Jog: Home and Drives stay what they are */
 			CHECK(!(ui_sk_alt & 1) && !(ui_sk_alt & 4) && (ui_sk_alt & 2) && (ui_sk_alt & 0x20));
+			/* Jog: F5 walks through the work offsets, the same way with Shift (so the key is not
+			 * orange there); the matrix in the bottom-right pane shows all of them. The setup pane
+			 * has three fields, none of them the WCS */
+			CHECK(!(ui_sk_alt & 0x10) && !strcmp(ui_sk_shown[4].label, "WCS"));
+			{
+				int w0 = WD.active;
+				U.shift = false; ui_key(K_F5); CHECK(WD.active == (w0 + 1) % NWCS && strstr(C.msg, "Touch-off now sets"));
+				U.shift = true; ui_key(K_F5); CHECK(WD.active == (w0 + 2) % NWCS);
+				for (int i = 0; i < NWCS - 2; i++) ui_key(K_F5);
+				CHECK(WD.active == w0);                             /* round once */
+				U.pane[SCR_JOG] = 1; U.jog_field = 0;
+				for (int i = 0; i < 5; i++) ui_key(K_YM);
+				CHECK(U.jog_field == 2);
+				ui_key(K_YP); CHECK(U.jog_field == 1);
+				U.jog_field = 2; ui_key(K_XP); CHECK(WD.active == w0);
+				U.jog_field = 0; U.pane[SCR_JOG] = 0;
+				WD.active = 2; C.msg[0] = 0; ui_render(&fb); snap("18a_jog_wcs_matrix");
+				WD.active = w0; workdata_save(C.wd_path); C.msg[0] = 0;
+			}
 			U.screen = SCR_RUN; U.shift = false;
 			ui_key(K_F1);
 			CHECK(C.m == M_RUN && C.run_mode == ARM_TRYCUT);

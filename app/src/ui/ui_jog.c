@@ -61,22 +61,25 @@ void jog_render(fb_t *fb)
 	}
 	/* setup pane */
 	int sx = x + w + 8, sw = CONTENT_W - sx - 8;
-	gfx_panel(fb, sx, top, sw, 150, ui_pane() == 1);
+	const int SETUP_H = 120;
+	gfx_panel(fb, sx, top, sw, SETUP_H, ui_pane() == 1);
 	gfx_text(fb, &font_12, sx + 10, top + 6, COL_DIM, "JOG SETUP  ·  Y± FIELD  ·  X± / ENTER");
-	char v[4][48], d[24];
+	char v[3][48], d[24];
 	if (SET.edge_dia > 0) { fmt_tool(d, sizeof d, SET.edge_dia); snprintf(v[0], sizeof v[0], "%s mm", d); }
 	else snprintf(v[0], sizeof v[0], "none (= 0)");
 	if (JOG_STEPS[U.step] > 0) snprintf(v[1], sizeof v[1], "%g mm", JOG_STEPS[U.step]); else snprintf(v[1], sizeof v[1], "continuous");
-	snprintf(v[2], sizeof v[2], "G%d", 54 + WD.active);
-	snprintf(v[3], sizeof v[3], "%.1f mm/s", SET.jog_speed);
-	const char *lab[4] = { "Edge / tool Ø", "Step", "Touch-off sets", "Jog speed" };
-	for (int i = 0; i < 4; i++) {
+	snprintf(v[2], sizeof v[2], "%.1f mm/s", SET.jog_speed);
+	/* the work offset a touch-off sets is not a field here any more: F5 picks it, and the
+	 * matrix below shows it (owner 2026-12-10) */
+	const char *lab[3] = { "Edge / tool Ø", "Step", "Jog speed" };
+	for (int i = 0; i < 3; i++) {
 		int y = top + 26 + i * 30;
 		if (ui_pane() == 1 && U.jog_field == i) { gfx_hgrad(fb, sx + 2, y - 3, sw - 4, 26, RGB(0x1f, 0x5a, 0x86), COL_PANE2); gfx_fill(fb, sx + 2, y - 3, 3, 26, COL_CYAN); }
 		gfx_text(fb, &font_14, sx + 12, y, COL_TXT, lab[i]);
 		gfx_text_r(fb, &font_16, sx + sw - 12, y - 1, COL_TXT, v[i]);
 	}
-	gfx_panel(fb, sx, top + 158, sw, h - 158, false);
+	int hy = top + SETUP_H + 8;
+	gfx_panel(fb, sx, hy, sw, bot - hy, false);
 	/* three topics: the first line of each bright, the rest dim - a wrapped line that changed
 	 * colour mid-sentence read as a different message (user 2026-11-01) */
 	const char *hint[] = {
@@ -85,7 +88,27 @@ void jog_render(fb_t *fb)
 		SET.edge_dia > 0 ? "With an edge Ø: axis = −dir·Ø/2," : "No Ø set: the axis becomes 0.",
 		SET.edge_dia > 0 ? "the same key again = 0 (centre)." : "", "Z touch-off always sets 0.",
 		"Pendant: hold + X Y Z 4 lights it, wheel jogs." };
-	for (size_t i = 0; i < ARRAY_LEN(hint); i++) gfx_text(fb, &font_12, sx + 12, top + 166 + (int)i * 19, i == 0 || i == 2 || i == 6 ? COL_TXT : COL_DIM, hint[i]);
+	for (size_t i = 0; i < ARRAY_LEN(hint); i++) gfx_text(fb, &font_12, sx + 12, hy + 8 + (int)i * 19, i == 0 || i == 2 || i == 6 ? COL_TXT : COL_DIM, hint[i]);
+	/* the work offsets, all of them: the active one bright, F5 walks through them */
+	int my = hy + 8 + (int)ARRAY_LEN(hint) * 19 + 8;
+	gfx_fill(fb, sx + 8, my, sw - 16, 1, COL_EDGE);
+	gfx_text(fb, &font_12, sx + 12, my + 6, COL_DIM, "WORK OFFSET  ·  F5 = NEXT  ·  TOUCH-OFF SETS IT");
+	const int cols = 3, rows = (NWCS + cols - 1) / cols, gap = 6;
+	int gy = my + 26, cw = (sw - 16 - (cols - 1) * gap) / cols, ch = (bot - 8 - gy - (rows - 1) * gap) / rows;
+	for (int i = 0; i < NWCS; i++) {
+		int cx = sx + 8 + (i % cols) * (cw + gap), cy = gy + (i / cols) * (ch + gap);
+		bool on = i == WD.active;
+		char g[8];
+		snprintf(g, sizeof g, "G%d", 54 + i);
+		if (on) { gfx_fill(fb, cx, cy, cw, ch, RGB(0x17, 0x4a, 0x78)); gfx_rect(fb, cx, cy, cw, ch, COL_CYAN); gfx_rect(fb, cx + 1, cy + 1, cw - 2, ch - 2, COL_CYAN); }
+		else gfx_rect(fb, cx, cy, cw, ch, COL_EDGE);
+		uint16_t c = on ? COL_CYAN : gfx_mix(COL_BG1, COL_TXT, 7);
+		const char *tag = ctl_wcs_fixed(i) ? "in G-code" : ctl_wcs_in_job(i) ? "in job" : "";
+		int ty = cy + (ch - font_28.height - (tag[0] ? 16 : 0)) / 2;
+		gfx_text_c(fb, &font_28, cx + cw / 2, ty, c, g);
+		gfx_text_c(fb, &font_28, cx + cw / 2 + 1, ty, c, g);   /* twice, a pixel apart: bold */
+		if (tag[0]) gfx_text_c(fb, &font_12, cx + cw / 2, ty + font_28.height + 1, on ? COL_TXT : COL_DIM2, tag);
+	}
 }
 
 void jog_sk(sk_t sk[7])
@@ -102,7 +125,7 @@ void jog_sk(sk_t sk[7])
 		sk[1] = (sk_t){ "Safe Z", "Z up only", 0, ui_sk_can(C_GOTOZERO, &up) };
 		sk[2] = (sk_t){ "Drives", C.m == M_OFF ? "Off" : "On", C.m == M_OFF ? COL_RED : COL_GREEN, ui_sk_can(C.m == M_OFF ? C_DRIVES_ON : C_DRIVES_OFF, NULL) };
 		sk[3] = (sk_t){ "Step", a4 };
-		sk[4] = (sk_t){ "WCS", a5, 0, ui_wcs_why() ? SK_OFF : 0 };
+		sk[4] = (sk_t){ "WCS", a5, 0, ui_wcs_why() ? SK_OFF : 0 };   /* the same key in both layers: the next one */
 		sk[5] = ui_coolant_sk();
 		return;
 	}
@@ -124,14 +147,9 @@ static void set_feed(double v, int ctx) { SET.jog_speed = v; settings_save(C.cfg
 
 void jog_key(pkey_t k, bool sh)
 {
-	if (sh && k >= K_F2 && k <= K_F6 && k != K_F3) {      /* ALT functions */
+	if (sh && k >= K_F2 && k <= K_F6 && k != K_F3 && k != K_F5) {   /* ALT functions */
 		if (k == K_F2) { arg_t z = { .kind = 1 }; act(C_GOTOZERO, &z, SRC_PANEL); }
 		if (k == K_F4) U.step = (U.step + NJOG_STEPS - 1) % NJOG_STEPS;
-		if (k == K_F5) {
-			if (ui_wcs_why()) { ctl_toast(true, "%s", ui_wcs_why()); return; }
-			WD.active = (WD.active + NWCS - 1) % NWCS; workdata_save(C.wd_path);
-			ctl_toast(false, "Touch-off now sets G%d", 54 + WD.active);
-		}
 		if (k == K_F6) act(C_COOLANT, NULL, SRC_PANEL);
 		return;
 	}
@@ -162,13 +180,12 @@ void jog_key(pkey_t k, bool sh)
 		return;
 	}
 	if (ui_pane() != 1) return;
-	if (k == K_YP || k == K_YM) { U.jog_field = CLAMP(U.jog_field + (k == K_YM ? 1 : -1), 0, 3); return; }
+	if (k == K_YP || k == K_YM) { U.jog_field = CLAMP(U.jog_field + (k == K_YM ? 1 : -1), 0, 2); return; }
 	int d = k == K_XP ? 1 : k == K_XM ? -1 : 0;
 	if (U.jog_field == 1 && d) U.step = (U.step + d + NJOG_STEPS) % NJOG_STEPS;
-	if (U.jog_field == 2 && d && !ui_wcs_why()) { WD.active = (WD.active + d + NWCS) % NWCS; workdata_save(C.wd_path); }
 	if (k == K_ENTER || k == K_MOD || k == K_SEL) {
 		if (U.jog_field == 0) ui_editor_open("Edge finder / tool Ø", SET.edge_dia, SET.tool_dec, "mm", 2, 50, false, false, set_edge, 0);
-		if (U.jog_field == 3) {
+		if (U.jog_field == 2) {
 			const char *w = can(C_EDIT_SETTING, NULL, SRC_PANEL);
 			if (w) { ctl_toast(true, "%s", w); return; }
 			ui_editor_open("Jog speed", SET.jog_speed, 1, "mm/s", 3, 100, false, true, set_feed, 0);
