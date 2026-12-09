@@ -444,7 +444,16 @@ static void run_lines(motion_t *m, double dt)
 	m->applied_pct = -1;
 	double budget = dt;
 	while (budget > 1e-9) {
-		if (!m->active && (m->hold || m->ev != MEV_NONE || !next_op(m))) break;
+		if (!m->active) {
+			/* A feed hold brakes on into the next segment (owner, on the machine 2026-12-09: a
+			 * pause on a contour of short segments stopped dead from 800 mm/min - the trace
+			 * showed the command frozen within one block, several times the axis limit). The
+			 * hold used to end the motion at the end of the segment it was in, whatever the
+			 * speed was there. Only a line may be taken: before anything else the plan is at
+			 * rest already, and that op must wait for the Start. */
+			bool on = m->hold && m->v > 1e-4 && m->qn && m->q[m->qh].kind == OP_LINE && m->pl[m->qh].line;
+			if ((m->hold && !on) || m->ev != MEV_NONE || !next_op(m)) break;
+		}
 		if (m->op.kind == OP_DWELL) {
 			if (m->hold) break;
 			m->dwell_left -= budget; budget = 0;
@@ -511,10 +520,14 @@ static void run_lines(motion_t *m, double dt)
 		if (!c->rapid && c->vnom > 0) m->applied_pct = m->v / c->vnom * 100;
 		double ds = m->v * budget;
 		if (ds >= rem) {
-			budget -= rem / m->v;
+			double used = rem / m->v;
+			budget -= used;
 			m->s = c->len;
 			memcpy(m->pos, m->op.end, sizeof m->pos);
 			m->active = false;
+			/* a hold braking across the end of the segment: only the time spent here has braked;
+			 * the rest of the block brakes in the next segment (it braked twice: 1.6-1.8 x A) */
+			if (halt && m->a < 0) m->v = fmin(v0, v0 + m->a * used);
 			if (m->v > vexit) m->v = vexit;             /* within the corner jump by construction */
 			if (m->v < 1e-9) m->a = 0;                   /* at rest: nothing left to ramp */
 		} else {

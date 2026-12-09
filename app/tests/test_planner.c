@@ -206,6 +206,50 @@ void test_planner(void)
 	}
 	SET.graceful_stop = gs;
 
+	/* Feed hold on a chain of short segments (owner, on the machine 2026-12-09): the braking
+	 * runs on into the next segments at the axis limit. Before, it ended with the segment it
+	 * was in and the rest of the speed was dropped in one block. */
+	{
+		double a0 = SET.ax[0].accel, a1 = SET.ax[1].accel;
+		SET.ax[0].accel = SET.ax[1].accel = 100;
+		for (int at = 0; at < 6; at++) {                     /* six places along the chain */
+			memcpy(t, C.mo.pos, sizeof t);
+			double x0 = t[0];
+			int pushed = 0, n = 400;
+			double prev = C.mo.pos[0], vprev = 0, drop = 0, vhold = 0, xs = 0;
+			bool held = false, rest = false;
+			for (int k = 0; k < 3000; k++) {
+				while (pushed < n && motion_wants_more(&C.mo)) {
+					gc_op_t op = { .kind = OP_LINE, .feed = 800, .line = pushed };
+					memcpy(op.end, t, sizeof t); op.end[0] = x0 + 0.3 * (pushed + 1);   /* 0.3 mm each */
+					motion_push(&C.mo, &op); pushed++;
+				}
+				if (!held && C.mo.pos[0] - x0 > 20 + 0.05 * at) { motion_hold(&C.mo, true); held = true; vhold = vprev; }
+				fx_run(10);
+				double v = (C.mo.pos[0] - prev) / 0.010; prev = C.mo.pos[0];
+				if (held && !rest) { drop = fmax(drop, vprev - v); if (v < 1e-9) { rest = true; xs = C.mo.pos[0]; } }
+				vprev = v;
+				if (rest) break;
+			}
+			if (!at) printf("  hold on 0.3 mm segments from %.1f mm/s: largest speed drop per 10 ms %.2f mm/s (A dt = 1.00)\n", vhold, drop);
+			CHECK(held && rest && vhold > 13);
+			CHECK(drop < 1.5);                               /* 100 mm/s2 over 10 ms, and a little for the block edges */
+			fx_run(300);
+			CHECK_NEAR(C.mo.pos[0], xs, 1e-9);                /* and it stays there */
+			motion_hold(&C.mo, false);                       /* Start: the rest of the chain, to its end */
+			for (int k = 0; k < 6000 && !(pushed >= n && motion_idle(&C.mo)); k++) {
+				while (pushed < n && motion_wants_more(&C.mo)) {
+					gc_op_t op = { .kind = OP_LINE, .feed = 800, .line = pushed };
+					memcpy(op.end, t, sizeof t); op.end[0] = x0 + 0.3 * (pushed + 1);
+					motion_push(&C.mo, &op); pushed++;
+				}
+				fx_run(10);
+			}
+			CHECK_NEAR(C.mo.pos[0], x0 + 0.3 * n, 1e-6);
+		}
+		SET.ax[0].accel = a0; SET.ax[1].accel = a1;
+	}
+
 	/* 300 % feed override never plans above the cap */
 	memcpy(t, C.mo.pos, sizeof t);
 	t[1] += 30; C.mo.feed_ov = 300;
