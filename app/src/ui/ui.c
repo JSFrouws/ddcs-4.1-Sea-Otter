@@ -8,6 +8,7 @@
 #include "../net/api_message.h"
 
 ui_t U;
+sk_t ui_sk_shown[7];
 void (*ui_yield)(void);
 const char *const KEY_NAMES[K__N] = { "", "F1", "F2", "F3", "F4", "F5", "F6", "F7",
 	"TAB", "SEL", "SHIFT", "MOD", "MODE", "CANCEL", "YP", "ENTER", "XM", "YM", "XP" };
@@ -115,18 +116,39 @@ void ui_goto(scr_t s)
 	if (U.screen == SCR_WORK) { extern void probes_scan(void); probes_scan(); }
 }
 
-/* Every start (panel, API, resume from Hold, after a tool change) puts the Run page on the
+/* A start (panel, API, resume from Hold, after a tool change) puts the Run page on the
  * toolpath pane, where the listing follows the running line (owner: the listing stayed on the
- * picked resume line while the machine ran on). Tab may go to the Program pane during the run:
- * it follows there too until Enter makes it browse (U.run_nav); Cancel follows again. On Hold
- * the pane browses, from the line the run stopped on unless it was browsing already. */
+ * picked resume line while the machine ran on) - unless the operator is browsing: the Program
+ * pane has the focus and its cursor is on another line than the one the run starts or goes on
+ * from. Then the pane, the browsing and the line stay (owner 2026-12-09: Pause, then Start,
+ * took him off the line he was reading); Cancel goes back to the running line.
+ * Tab may go to the Program pane during the run: it follows there too until Enter makes it
+ * browse (U.run_nav). On Hold the pane browses by itself, its cursor on the line the run
+ * stopped on until a key moves it. */
 static void run_follow(void)
 {
 	static mstate_t last;
+	static int held = -1;                                 /* on Hold: the line the run stands on */
+	static int sync = -1;                                 /* ... and the cursor while it still follows that line */
 	mstate_t m = C.m;
-	if (m == M_RUN && last != M_RUN) { U.pane[SCR_RUN] = 0; U.rjmode = 0; U.run_nav = false; U.dirty = true; }
-	if (m == M_HOLD && last == M_RUN && !U.run_nav && C.prog.loaded) U.prog_line = CLAMP(ctl_cur_line(), 0, C.prog.nlines - 1);
+	int n = C.prog.loaded ? C.prog.nlines : 0;
+	if (m == M_HOLD && n > 0) {
+		int cl = CLAMP(ctl_cur_line(), 0, n - 1);
+		if (last == M_RUN) sync = U.run_nav ? -1 : cl;    /* paused while browsing: the cursor stays */
+		else if (sync < 0 || U.prog_line != sync) sync = -1;   /* the operator moved it */
+		else sync = cl;                                   /* braking on into the next lines */
+		if (sync >= 0) U.prog_line = sync;
+		held = cl;
+	}
+	if (m == M_RUN && last != M_RUN) {
+		int from = last == M_HOLD ? held : last == M_TOOL ? -1 : C.run_from;
+		bool browsing = U.pane[SCR_RUN] % 3 == 1 && !C.macro_on && n > 0 && from >= 0 && U.prog_line != from;
+		if (browsing) U.run_nav = true;
+		else { U.pane[SCR_RUN] = 0; U.rjmode = 0; U.run_nav = false; }
+		U.dirty = true;
+	}
 	if (m != M_RUN && m != M_HOLD) U.run_nav = false;     /* a pause while browsing keeps pane, mode and line */
+	if (m != M_HOLD) { held = -1; sync = -1; }
 	last = m;
 }
 
@@ -307,9 +329,13 @@ void ui_render(fb_t *fb)
 		else sk[2] = (sk_t){ "Reset", "stop" };
 		if (U.screen != SCR_RUN && !U.pagesel) sk[0] = (sk_t){ NULL, NULL };
 		if (C.m == M_HOLD) sk[0] = (sk_t){ "Start", "resume" };
+		/* Start and Pause show which one can be pressed (owner 2026-12-09): while it moves Start
+		 * is greyed out; the Run page greys Pause out while nothing does (run_sk) */
+		else if (U.screen == SCR_RUN && !U.pagesel && !U.wcssel && !U.homesel) sk[0].on = SK_OFF;
 	}
 	if (C.m == M_OFF) sk[2] = (sk_t){ "Reset", "drives ON" };
 	if (C.m == M_ESTOP) sk[2] = (sk_t){ "Reset", "release E-stop" };
+	memcpy(ui_sk_shown, sk, sizeof ui_sk_shown);
 	ui_frame(fb, sk);
 	ui_editor_render(fb);
 	run_goto_list(fb);

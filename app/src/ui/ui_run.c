@@ -445,7 +445,7 @@ void run_sk(sk_t sk[7])
 	else snprintf(s1, sizeof s1, "%s", C.armed == ARM_RUN ? "run" : C.armed == ARM_TRYCUT ? "dry run" : "simulate");
 	snprintf(s5, sizeof s5, "armed: %s", ARMED[C.armed]);
 	sk[0] = (sk_t){ "Start", s1 };
-	sk[1] = (sk_t){ "Pause", "feed hold" };
+	sk[1] = (sk_t){ "Pause", "feed hold", 0, can(C_PAUSE, NULL, SRC_PANEL) ? SK_OFF : 0 };   /* nothing to pause: greyed out */
 	sk[2] = (sk_t){ "Reset", rewind_asking() ? "again = line 1" : C.resume_line >= 0 || C.work_done >= 0 ? "to line 1 (asks)" : C.agent.on ? "close agent card" : "stop" };
 	/* the state it is in, not the next one (user 2026-11-02); F4 cycles 2D -> ISO -> G-code */
 	sk[3] = (sk_t){ "View", U.view.saver ? "G-code" : U.view.iso ? "ISO" : "2D plan" };
@@ -493,7 +493,9 @@ void run_key(pkey_t k, bool sh)
 	}
 	if (ui_pane() == 2 && jog_pane_key(k)) return;
 	switch (k) {
-	case K_F1: act(C_START, NULL, SRC_PANEL); return;
+	case K_F1:
+		if (C.m == M_RUN) { ctl_toast(false, "Already running - F2 Pause holds it"); return; }   /* the key is greyed out */
+		act(C_START, NULL, SRC_PANEL); return;
 	case K_F2: act(C_PAUSE, NULL, SRC_PANEL); return;
 	case K_F3:
 		if (C.resume_line >= 0 || C.work_done >= 0) rewind_press();

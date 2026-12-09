@@ -275,6 +275,7 @@ static void test_jog_pane(void)
 		const char *pr = "G21 G90\nG0 X150 Y20\nG0 X80\nM30\n";
 		arg_t a = { .path = "p.nc", .text = pr, .len = strlen(pr) };
 		act(C_LOAD, &a, SRC_PANEL);
+		U.prog_line = 0;                                         /* the cursor on the start line: not browsing */
 		act(C_START, NULL, SRC_PANEL);
 		CHECK(C.m == M_RUN && !run_jog_allowed());
 		ui_key(K_TAB);                                           /* the start put it on the toolpath: Program, */

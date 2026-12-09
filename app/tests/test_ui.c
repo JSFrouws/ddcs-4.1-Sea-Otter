@@ -468,8 +468,8 @@ void test_ui(void)
 			CHECK(C.load_ok && C.prog.nlines > 220);
 			U.screen = SCR_RUN; U.pane[SCR_RUN] = 0;
 			ui_render(&fb);
-			ui_key(K_TAB); CHECK(ui_pane() == 1);               /* the Program pane: a line is picked */
-			U.prog_line = 3;
+			ui_key(K_TAB); CHECK(ui_pane() == 1);               /* the Program pane has the focus, on the start line */
+			U.prog_line = 0;
 			ui_render(&fb);
 			if (via == 0) ui_key(K_F1); else CHECK(act(C_START, NULL, SRC_API));
 			CHECK(C.m == M_RUN);
@@ -486,7 +486,7 @@ void test_ui(void)
 			pendant_t q = { .held = true, .axis = -1, .mult = 1 };
 			int rl0 = C.resume_line, f0 = C.mo.feed_ov;
 			ui_key(K_TAB); CHECK(ui_pane() == 1 && run_following());
-			ui_key(K_YM); ui_key(K_XP); CHECK(U.prog_line == 3);   /* following: the arrows do nothing */
+			ui_key(K_YM); ui_key(K_XP); CHECK(U.prog_line == 0);   /* following: the arrows do nothing */
 			ui_render(&fb);
 			bar = 0;
 			for (int y = BODY_Y; y < SCR_H - SK_H; y++) bar += fb.px[y * SCR_W + 312] == curc;
@@ -494,7 +494,7 @@ void test_ui(void)
 			if (via == 0) snap("13c_run_listing_follows");
 			ui_pendant(&q, 0); C.pend.mult = 1;
 			ui_pendant(&q, -4);                                 /* following: the wheel is the feed override */
-			CHECK(C.mo.feed_ov == f0 + 2 && U.prog_line == 3);
+			CHECK(C.mo.feed_ov == f0 + 2 && U.prog_line == 0);
 			ui_pendant(&q, 4);
 			CHECK(C.mo.feed_ov == f0);
 			ui_key(K_ENTER);                                    /* browse, from the running line */
@@ -540,6 +540,7 @@ void test_ui(void)
 			ui_key(K_YP); CHECK(U.prog_line == at);
 			ui_key(K_TAB); CHECK(ui_pane() == 0);               /* the jog pane stays closed */
 			ui_key(K_TAB); CHECK(ui_pane() == 1);
+			fx_run(500); U.prog_line = ctl_cur_line(); ui_render(&fb);   /* the cursor on the line it goes on from */
 			if (via == 0) ui_key(K_F1); else CHECK(act(C_START, NULL, SRC_API));
 			CHECK(C.m == M_RUN);
 			ui_render(&fb);
@@ -578,10 +579,18 @@ void test_ui(void)
 		{
 			C.armed = ARM_TRYCUT;
 			act(C_LOAD, &ld, SRC_PANEL);
-			U.screen = SCR_RUN; U.pane[SCR_RUN] = 0;
+			U.screen = SCR_RUN; U.pane[SCR_RUN] = 0; U.prog_line = 0;
 			ui_render(&fb);
+			/* Start and Pause show which one can be pressed: idle = Start lit, Pause greyed out */
+			CHECK(!strcmp(ui_sk_shown[0].label, "Start") && ui_sk_shown[0].on != SK_OFF);
+			CHECK(!strcmp(ui_sk_shown[1].label, "Pause") && ui_sk_shown[1].on == SK_OFF);
+			ui_key(K_F2); CHECK(C.m == M_IDLE && strstr(C.msg, "Nothing to pause"));
 			ui_key(K_F1);
 			CHECK(C.m == M_RUN && C.run_mode == ARM_TRYCUT);
+			ui_render(&fb);                                     /* running: the other way round */
+			CHECK(!strcmp(ui_sk_shown[0].label, "Start") && ui_sk_shown[0].on == SK_OFF);
+			CHECK(!strcmp(ui_sk_shown[1].label, "Pause") && ui_sk_shown[1].on != SK_OFF);
+			ui_key(K_F1); CHECK(C.m == M_RUN && strstr(C.msg, "Already running"));
 			for (int i = 0; i < 9000 && C.m == M_RUN && ctl_cur_line() < 150; i++) { fx_run(10); if (i % 10 == 0) ui_render(&fb); }
 			CHECK(C.m == M_RUN && ctl_cur_line() >= 150);
 			ui_render(&fb);
@@ -609,6 +618,8 @@ void test_ui(void)
 			for (int y = BODY_Y; y < SCR_H - SK_H; y++) bar += fb.px[y * SCR_W + 312] == curc;
 			CHECK(bar == 0);
 			snap("13e_pause_while_browsing");
+			CHECK(!strcmp(ui_sk_shown[0].label, "Start") && ui_sk_shown[0].on != SK_OFF);   /* on hold: both lit */
+			CHECK(!strcmp(ui_sk_shown[1].label, "Stop") && ui_sk_shown[1].on != SK_OFF);
 			ui_key(K_YM); CHECK(U.prog_line == at + 1);         /* still browsing */
 
 			/* TryCut: the spindle key is the operator's, on hold and running (M3 / M5 do nothing
@@ -620,8 +631,42 @@ void test_ui(void)
 			CHECK(can(C_SPINDLE, NULL, SRC_API) != NULL);
 			ui_key(K_F1);                                       /* Start: on, the spindle stays as set */
 			CHECK(C.m == M_RUN && C.spindle);
+			/* ... and the browsing survives the Start (owner: Pause, then Start, took him off the
+			 * line he was reading): same pane, still browsing, same line */
+			for (int i = 0; i < 100; i++) { fx_run(10); ui_render(&fb); }
+			CHECK(C.m == M_RUN && ui_pane() == 1 && U.run_nav && !run_following() && U.prog_line == at + 1);
+			bar = 0;
+			for (int y = BODY_Y; y < SCR_H - SK_H; y++) bar += fb.px[y * SCR_W + 312] == curc;
+			CHECK(bar == 0);
+			ui_key(K_CANCEL);                                   /* Cancel: back to the running line */
+			CHECK(ui_pane() == 1 && run_following());
+			/* paused while following, the cursor not moved: Start goes to the toolpath */
+			ui_key(K_F2);
+			for (int i = 0; i < 60; i++) { fx_run(10); ui_render(&fb); }
+			CHECK(C.m == M_HOLD && ui_pane() == 1 && U.prog_line == ctl_cur_line());
+			ui_key(K_F1);
+			CHECK(C.m == M_RUN);
 			ui_render(&fb);
 			CHECK(ui_pane() == 0 && !U.run_nav);
+			/* paused on the toolpath, tabbed to the Program pane, the cursor moved away: Start
+			 * stays there, browsing on that line */
+			ui_key(K_F2);
+			for (int i = 0; i < 60; i++) { fx_run(10); ui_render(&fb); }
+			CHECK(C.m == M_HOLD && ui_pane() == 0);
+			ui_key(K_TAB);
+			CHECK(ui_pane() == 1 && U.prog_line == ctl_cur_line());
+			ui_key(K_XM); ui_key(K_XM); ui_key(K_YP);
+			int at2 = U.prog_line;
+			CHECK(at2 == ctl_cur_line() - 21);
+			ui_key(K_ENTER);                                    /* on hold: refused, and nothing moves */
+			CHECK(C.m == M_HOLD && U.prog_line == at2 && strstr(C.msg, "Stop the program before choosing"));
+			ui_key(K_F1);
+			CHECK(C.m == M_RUN);
+			for (int i = 0; i < 50; i++) { fx_run(10); ui_render(&fb); }
+			CHECK(ui_pane() == 1 && U.run_nav && U.prog_line == at2);
+			ui_key(K_CANCEL);
+			CHECK(run_following());
+			ui_key(K_TAB); CHECK(ui_pane() == 0);
 			ui_key(K_F6); CHECK(!C.spindle && C.m == M_RUN);
 			ui_key(K_F6); CHECK(C.spindle && ui_spindle_sk().on != SK_OFF);
 
@@ -682,6 +727,26 @@ void test_ui(void)
 			fx_until_idle(5000);
 			CHECK(C.m == M_IDLE);
 			C.resume_line = -1; C.work_done = -1;
+
+			/* a fresh start with the Program pane's cursor on another line than the start: it
+			 * stays, browsing; with the cursor on the picked resume line it goes to the toolpath */
+			act(C_LOAD, &ld, SRC_PANEL);
+			U.pane[SCR_RUN] = 1; U.prog_line = 40;
+			ui_render(&fb);
+			ui_key(K_F1);
+			CHECK(C.m == M_RUN && ui_pane() == 1 && U.run_nav && U.prog_line == 40);
+			ui_key(K_F2); fx_run(300); ui_key(K_F2);
+			CHECK(C.m == M_IDLE);
+			fx_until_idle(5000);
+			U.pane[SCR_RUN] = 1; U.prog_line = 40;
+			ui_key(K_SEL);
+			CHECK(C.resume_line == 40);
+			ui_key(K_F1);
+			CHECK(C.m == M_RUN && ui_pane() == 0 && !U.run_nav);
+			ui_key(K_F2); fx_run(300); ui_key(K_F2);
+			CHECK(C.m == M_IDLE);
+			fx_until_idle(5000);
+			C.resume_line = -1; C.work_done = -1; U.prog_line = 0;
 
 			/* a real run: the key cannot switch the spindle, running or on hold, and says why */
 			C.armed = ARM_RUN;

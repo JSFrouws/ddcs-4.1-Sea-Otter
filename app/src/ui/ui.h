@@ -81,6 +81,7 @@ enum { LED_START = 1, LED_PAUSE = 2, LED_RESET = 4, LED_SPINDLE = 8, LED_SHIFT =
  * orange instead of "on" in the second line (owner 2026-11-08). Not for machine states such as
  * the spindle or an output, which have their LED or their own on/off. */
 typedef struct { const char *label, *sub; uint16_t subc; uint8_t on; } sk_t;
+extern sk_t ui_sk_shown[7];                                /* the soft keys as last drawn (tests) */
 #define SK_OFF 2                                           /* sk_t.on: the key does nothing right now - drawn greyed out */
 #define COL_ACTIVE RGB(0xd8, 0x74, 0x10)                   /* an active soft key or side button */
 int ui_pane(void);                                 /* index of the focused pane */

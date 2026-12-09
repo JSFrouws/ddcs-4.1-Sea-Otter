@@ -236,7 +236,11 @@ neither stops a jog nor reads as "already touching" at the next probing move.
   simpler model is shown (a little long); for very long programs the exact one follows within
   minutes. *…* means it is still being worked out. The operator's tool changes are not in it;
   *+ N tool changes* is shown below it instead.
-- **The listing follows the run**: every start (F1, a start over the network, F1 after a
+- **Start and Pause show which one can be pressed**: while the program runs **F1 Start** is
+  greyed out (a press only says *Already running*) and **F2 Pause** is lit; while nothing
+  runs Pause is greyed out and Start is lit. On hold both are lit: Start continues, F2 reads
+  Stop.
+- **The listing follows the run**: a start (F1, a start over the network, F1 after a
   Pause, going on after a tool change) puts the focus on the toolpath pane, and the program
   listing below it scrolls with the line being run, also when you had just picked a resume
   line in the Program pane.
@@ -245,8 +249,13 @@ neither stops a jog nor reads as "already touching" at the next probing move.
   scroll it, as when idle. **Cancel** goes back to the running line. The line at the bottom
   of the pane says which one it is in and the key that switches. While the program runs
   Enter and Cancel only switch this; they never change the resume point. On **Pause** the
-  pane always browses, from the line the run stopped on; F1 Start continues, puts the focus
-  back on the toolpath, and the listing follows again.
+  pane always browses, its cursor on the line the run stopped on.
+- **Browsing survives Pause and Start**: if the Program pane has the focus and its cursor
+  is on another line than the one the run starts or continues from, Start leaves you there,
+  still browsing on that line: after a Pause while browsing, after moving the cursor during
+  the pause, and on a fresh start too. **Cancel** goes back to the running line. With the
+  cursor on the line the run continues from (you did not move it, or you picked that line as
+  the resume point), Start puts the focus back on the toolpath and the listing follows.
 - **Pendant in the Program pane**: while it browses (also on Pause), dead-man held + switch
   OFF + wheel scrolls the listing (X1 / X10 / X100 = 1 / 10 / 100 lines a click) and changes
   no override. While it follows, the wheel sets the overrides as on the toolpath pane.
