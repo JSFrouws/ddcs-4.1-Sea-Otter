@@ -307,8 +307,8 @@ void set_key(pkey_t k, bool sh)
 		return;
 	}
 	if (k == K_F4) {
-		int ok = settings_save("/udisk-sda1/pandora-settings.cfg") == 0 || settings_save("/udisk-sda/pandora-settings.cfg") == 0;
-		ctl_toast(!ok, ok ? "Exported pandora-settings.cfg to USB" : "No USB stick found");
+		int ok = settings_save("/udisk-sda1/seaotter-settings.cfg") == 0 || settings_save("/udisk-sda/seaotter-settings.cfg") == 0;
+		ctl_toast(!ok, ok ? "Exported seaotter-settings.cfg to USB" : "No USB stick found");
 		return;
 	}
 	if (inl.on) {                                       /* inline edit in progress */

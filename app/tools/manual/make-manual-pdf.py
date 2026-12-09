@@ -68,7 +68,7 @@ def main():
     shot = ""
     if os.path.exists(SHOT):
         shot = '<img src="data:image/png;base64,%s">' % base64.b64encode(open(SHOT, "rb").read()).decode()
-    html = f"""<!doctype html><html><head><meta charset="utf-8"><title>Pandora user manual</title>
+    html = f"""<!doctype html><html><head><meta charset="utf-8"><title>Sea Otter user manual</title>
 <style>{CSS}</style></head><body>
 <section class="cover"><span class="tag">DDCS V4.1 · SEA OTTER</span>
 <h1>User manual</h1><div class="sub">Replacement controller software for the DDCS V4.1 — daily use at the machine</div>
@@ -77,7 +77,7 @@ def main():
 <table class="wrap"><thead><tr><td><div class="sp-top"></div></td></tr></thead>
 <tfoot><tr><td><div class="sp-bot"></div></td></tr></tfoot>
 <tbody><tr><td><div class="page">{html_body}</div></td></tr></tbody></table></body></html>"""
-    tmp = os.path.join(tempfile.gettempdir(), "pandora-manual.html")
+    tmp = os.path.join(tempfile.gettempdir(), "seaotter-manual.html")
     open(tmp, "w", encoding="utf-8").write(html)
     out = os.path.join(ROOT, "docs", "user-manual.pdf")
     if os.path.exists(out): os.remove(out)                 # so a silent browser failure shows
@@ -88,7 +88,7 @@ def main():
     for b in browsers:
         if b and (os.path.exists(b) or not os.path.isabs(b)):
             try:
-                prof = tempfile.mkdtemp(prefix="pandora-manual-")   # own instance: a running browser would swallow the job
+                prof = tempfile.mkdtemp(prefix="seaotter-manual-")   # own instance: a running browser would swallow the job
                 subprocess.run([b, "--headless=new", f"--user-data-dir={prof}", "--disable-gpu", "--no-pdf-header-footer",
                                 "--print-to-pdf-no-header", f"--print-to-pdf={out}", "file:///" + tmp.replace("\\", "/")],
                                check=True, timeout=120, capture_output=True)

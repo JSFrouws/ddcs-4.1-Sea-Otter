@@ -1,5 +1,5 @@
 #!/bin/sh
-# Motion reliability campaign against pandora running on the unit (real FPGA, no motors needed).
+# Motion reliability campaign against Sea Otter running on the unit (real FPGA, no motors needed).
 # After each step: FPGA position counters vs commanded steps, faults, reversals held back.
 # Usage: tools/device_motion_test.sh [http://192.168.1.200:8080]
 U=${1:-http://192.168.1.200:8080}/api/v1

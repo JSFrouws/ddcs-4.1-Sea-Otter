@@ -15,7 +15,7 @@
  *   S              status sweep as the vendor does (0x2E=0, 0x00=0..3)
  *   x              per-axis read sweep: select a, read 0x00 0x01 and watch regs
  *   fFILE          replay "aa=vvvv" writes from FILE (e.g. the vendor init)
- *   FFILE          timed replay of a PANDORA_TRACE file ("ms W aa vvvv" lines; R lines are
+ *   FFILE          timed replay of a SEAOTTER_TRACE file ("ms W aa vvvv" lines; R lines are
  *                  re-issued as reads), heartbeat kept alive by the probe
  *   Q              quiet: don't print bursts (printing over SSH slows the bus traffic)
  *   q              spin until 0x01 reads 0 (no extra wait) - then the next command is immediate

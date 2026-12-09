@@ -221,7 +221,7 @@ def _selftest(share, host):
     import io
     from smb.SMBConnection import SMBConnection
     path = "_unixext_selftest.tmp"
-    pc = SMBConnection("", "", "PANDORA-PC", "*SMBSERVER", use_ntlm_v2=False, is_direct_tcp=True)
+    pc = SMBConnection("", "", "SEAOTTER-PC", "*SMBSERVER", use_ntlm_v2=False, is_direct_tcp=True)
     pc.connect(host, 445, timeout=10)
     pc.storeFile(share, "/" + path, io.BytesIO(b"hello\n"))
     print(f"created throwaway file /{path} via pysmb")

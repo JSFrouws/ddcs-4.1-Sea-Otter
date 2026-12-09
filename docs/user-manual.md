@@ -707,7 +707,7 @@ the pendant alone can do everything.
   runs or the machine moves, working while idle and on hold. On this screen F1 is never
   Start: to continue a paused program go back to the Run screen (Mode).
 - **F2 does nothing** on this screen while nothing moves (it is Pause while something does).
-- **F4** exports the settings to USB.
+- **F4** exports the settings to a USB stick, as `seaotter-settings.cfg`.
 - **Factory defaults: Shift + F4**, only while the machine is idle. It resets **every**
   setting (steps per mm, axis outputs, limits, homing, inputs, spindle, network), so the
   machine has to be set up again afterwards. A box asks first: **Enter** = yes, Cancel or any

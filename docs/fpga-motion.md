@@ -3,7 +3,7 @@
 _On the desk unit, no motors connected, vendor app stopped. Tools: `app/tools/fpgaprobe.c`
 (scripted register experiments through the vendor `/dev/motion`), `app/tools/iotrace2.c`
 (LD_PRELOAD shim on `ddcsv4.out` that also logs reads and can **spoof the pendant**), and the
-replacement app itself with `PANDORA_TRACE`. Raw data: [raw/2026-10-18_motion-probe/](raw/2026-10-18_motion-probe/).
+replacement app itself with `SEAOTTER_TRACE`. Raw data: [raw/2026-10-18_motion-probe/](raw/2026-10-18_motion-probe/).
 Supersedes the "done latch" open item in [fpga-outputs.md](fpga-outputs.md)._
 
 ## Registers found
