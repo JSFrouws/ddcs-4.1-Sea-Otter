@@ -667,16 +667,17 @@ void ctl_motion_only(double dt)
 
 void ctl_tick(double dt)
 {
-	inputs();
+	bool run = C.m == M_RUN;
+	PERF_PART(0, run, inputs());
 	if (C.mo.soft_stop) {                               /* a jog braked to a standstill at its limit */
 		ctl_toast(false, "%c stopped at its limit", AXIS_CH[C.mo.soft_stop - 1]);
 		C.mo.soft_stop = 0;
 	}
 
-	if (C.m == M_RUN) feed_program();
+	if (C.m == M_RUN) PERF_PART(1, run, feed_program());
 	/* a held jog key: its time from the real press, not the motion's (which runs the queue ahead) */
 	for (int a = 0; a < NAXES; a++) if (C.mo.jramp[a]) C.mo.held[a] = (now_ms() - C.jog_press_ms[a]) / 1000.0;
-	if ((C.m != M_ESTOP && C.m != M_OFF) || C.mo.stopping) motion_tick(&C.mo, dt);   /* a controlled stop brakes on in E-stop */
+	if ((C.m != M_ESTOP && C.m != M_OFF) || C.mo.stopping) PERF_PART(2, run, motion_tick(&C.mo, dt));   /* a controlled stop brakes on in E-stop */
 	if (C.mo.fpga_stuck) {                                /* block mode: the FPGA stopped playing its queue (2026-11-01) */
 		C.mo.fpga_stuck = false;
 		if (C.m == M_RUN || C.m == M_HOLD || C.m == M_MOVE) act(C_STOP, NULL, SRC_MACHINE);
@@ -707,7 +708,7 @@ void ctl_tick(double dt)
 		C.tc_state = TC_NONE;
 		act(C_TOOL_READY, NULL, SRC_MACHINE);          /* at the change position: M_TOOL, jog allowed */
 	}
-	outputs();
+	PERF_PART(3, run, outputs());
 	if (C.countdown > 0 && now_ms() - C.countdown_t >= 1000) {
 		C.countdown_t = now_ms();
 		if (--C.countdown == 0) act(C_START, NULL, SRC_API);
@@ -722,7 +723,7 @@ void ctl_tick(double dt)
 	{
 		static unsigned est_n;
 		bool busy = C.m == M_RUN || !motion_idle(&C.mo);
-		if (!busy || ++est_n % 5 == 0) est_background(busy ? 0 : 3);
+		if (!busy || ++est_n % 5 == 0) PERF_PART(4, run, est_background(busy ? 0 : 3));
 	}
 	/* watchdog: without it the FPGA accepts motion but never steps (measured); it also latches
 	 * the position counters, which we compare with the commanded steps whenever all is at rest */
