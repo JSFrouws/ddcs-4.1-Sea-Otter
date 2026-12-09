@@ -714,7 +714,16 @@ void ctl_tick(double dt)
 	}
 	agent_checks();
 	pos_track();
-	est_background(C.m == M_RUN || !motion_idle(&C.mo) ? 1 : 3);   /* the run-time estimate, a little per tick; 3 ms made every jog slice late (2026-11-01) */
+	/* The run-time estimate, a little per tick; 3 ms made every jog slice late (2026-11-01).
+	 * While something moves it gets one step in every fifth tick only (owner on the machine,
+	 * 2026-12-09: short stops during a TryCut - the estimate had restarted with the app and
+	 * took 17-20 ms of every tick, the FPGA queue ran dry). The estimate then takes longer to
+	 * appear; the motion comes first. */
+	{
+		static unsigned est_n;
+		bool busy = C.m == M_RUN || !motion_idle(&C.mo);
+		if (!busy || ++est_n % 5 == 0) est_background(busy ? 0 : 3);
+	}
 	/* watchdog: without it the FPGA accepts motion but never steps (measured); it also latches
 	 * the position counters, which we compare with the commanded steps whenever all is at rest */
 	if (now_ms() - hb >= 20) {
