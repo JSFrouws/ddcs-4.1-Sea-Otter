@@ -92,8 +92,8 @@ static double ed_value(void)
 }
 
 /* owner 2026-11-08: a jog key press moves the step (0.5 mm by default) and presses add up -
- * none is lost while the axis still moves; a key held past 0.2 s jogs on continuously, slowly
- * at first (1 mm/s up to 1 s, 10 mm/s at 2 s); Reset stops it and drops the rest */
+ * none is lost while the axis still moves; a key still held when its step would brake goes on
+ * at the step's speed and ramps up from there; Reset stops it and drops the rest */
 static void test_jog_keys(void)
 {
 	SUITE("Jog keys: presses add up, a held key ramps slowly");
@@ -110,18 +110,97 @@ static void test_jog_keys(void)
 	x0 = C.mo.pos[AX_X];
 	ui_key(K_XM); fx_run(150); ui_key_release(K_XM); fx_until_idle(5000);
 	CHECK_NEAR(x0 - C.mo.pos[AX_X], 0.5, 1e-6);
-	/* held: 1 mm/s at first, faster after 1 s, 10 mm/s at 2 s */
-	double y0 = C.mo.pos[AX_Y];
-	ui_key(K_YP); fx_run(800);
-	CHECK(C.mo.jog[AX_Y] == 1 && C.mo.jv[AX_Y] > 0.5 && C.mo.jv[AX_Y] <= 1 + 1e-6);
-	fx_run(700);                                              /* 1.5 s: 5.5 mm/s */
-	CHECK(C.mo.jv[AX_Y] > 4.5 && C.mo.jv[AX_Y] < 6.5);
-	fx_run(500);                                              /* 2 s */
-	CHECK(fabs(C.mo.jv[AX_Y] - fmin(10, SET.jog_speed)) < 1);
-	ui_key_release(K_YP); fx_until_idle(5000);
-	double dy = C.mo.pos[AX_Y] - y0;
-	printf("  held 2 s: Y moved %.3f mm\n", dy);
-	CHECK(dy > 1.2 && dy < 9);
+	/* held (owner 2026-12-09): the step does not brake to a stop before the continuous jog. Where
+	 * it would begin to brake the axis keeps the step's speed and the slow ramp goes on from it:
+	 * the speed never drops between the press and the release, the acceleration stays within
+	 * the axis. With the test machine's values, and with the unit's (accel 100 mm/s2,
+	 * 16.67 mm/s, 50 ms queued; jog jerk 0 and 2000 mm/s3). */
+	{
+		axis_set_t ax0 = SET.ax[AX_Y];
+		int q0 = SET.queue_ms; double jj0 = SET.jog_jerk, js0 = SET.jog_speed;
+		for (int cfg = 0; cfg < 3; cfg++) {
+			if (cfg) { SET.ax[AX_Y].accel = 100; SET.ax[AX_Y].jerk = 2000; SET.ax[AX_Y].max_speed = 16.67; SET.queue_ms = 50; SET.jog_jerk = cfg == 2 ? 2000 : 0; SET.jog_speed = 20; }
+			const double A = SET.ax[AX_Y].accel, T = motion_jog_step_time(), vstep = 0.5 / T;
+			double y0 = C.mo.pos[AX_Y];
+			ui_key(K_YP);
+			/* the plan's speed (jv, which runs the queue ahead) for "never slower"; the acceleration
+			 * from what the simulated FPGA really moved per 10 ms, whole steps: one step of rounding
+			 * is 0.05 mm/s, so up to 10 mm/s2 of noise on it */
+			const double spm = SET.ax[AX_Y].steps_per_mm, qa = 2 / spm / 0.010 / 0.010;
+			double prev = 0, amax = 0, vlow = 1e9, t_peak = -1, t_over = -1, v2 = 0, sv_prev = 0;
+			int64_t sp = SIM.pos[AX_Y];
+			bool mono = true;
+			for (int t = 10; t <= 2000; t += 10) {
+				fx_run(10);
+				double v = C.mo.jv[AX_Y];
+				if (v < prev - 1e-9) mono = false;
+				double sv = (double)(SIM.pos[AX_Y] - sp) / spm / 0.010;
+				sp = SIM.pos[AX_Y];
+				amax = fmax(amax, fabs(sv - sv_prev) / 0.010);
+				sv_prev = sv;
+				if (t_peak < 0 && v >= vstep - 1e-9) t_peak = t / 1000.0;    /* at the step's speed */
+				if (t_peak >= 0) vlow = fmin(vlow, v);                     /* the lowest speed from there on */
+				if (t_over < 0 && C.mo.kh_v[AX_Y] > 0) t_over = t / 1000.0;  /* the hand-over */
+				prev = v; v2 = v;
+			}
+			double vtop = fmin(fmin(SET.jog_speed, SET.ax[AX_Y].max_speed), vstep + JOG_RAMP_A * (2 - t_over));
+			printf("  held key, %s: step %.2f mm/s for %.2f s, hand-over at %.2f s, lowest speed after the step's peak %.3f mm/s, largest accel %.1f of %.0f mm/s2, 2 s: %.2f mm/s\n",
+				cfg == 0 ? "test machine" : cfg == 1 ? "unit values" : "unit values, jog jerk 2000", vstep, T, t_over, vlow, amax, A, v2);
+			CHECK(mono);
+			CHECK(t_peak > 0 && vlow >= vstep - 1e-6);
+			CHECK(t_over >= JOG_HOLD_S && t_over <= T + 0.1 && fabs(C.mo.kh_v[AX_Y] - vstep) < 1e-6);
+			CHECK(amax <= A * 1.05 + qa);
+			CHECK(fabs(v2 - vtop) < 0.3);
+			CHECK(fabs(C.mo.kstep[AX_Y]) < 1e-12 && C.mo.jog[AX_Y] == 1);
+			/* released in the ramp: brakes to rest at the jog's deceleration, never speeds up */
+			ui_key_release(K_YP);
+			bool down = true; double dmax = 0; int ts = 0;
+			for (; ts < 5000 && (!motion_idle(&C.mo) || fabs(sv_prev) > 1e-9); ts += 10) {
+				fx_run(10);
+				double v = C.mo.jv[AX_Y];
+				if (v > prev + 1e-9) down = false;
+				double sv = (double)(SIM.pos[AX_Y] - sp) / spm / 0.010;
+				sp = SIM.pos[AX_Y];
+				dmax = fmax(dmax, fabs(sv - sv_prev) / 0.010);
+				sv_prev = sv; prev = v;
+			}
+			double dy = C.mo.pos[AX_Y] - y0;
+			printf("    released at 2 s: at rest %.2f s later, largest decel %.1f mm/s2, Y moved %.3f mm\n", ts / 1000.0, dmax, dy);
+			CHECK(down && motion_idle(&C.mo) && dmax <= A * 1.05 + qa && ts / 1000.0 < v2 / A + 0.3);
+			CHECK(dy > 3 && dy < 25);
+			/* a short press is exactly the step, also a press let go just before the hold time */
+			for (int ms = 40; ms <= 190; ms += 50) {
+				y0 = C.mo.pos[AX_Y];
+				ui_key(K_YM); fx_run(ms); ui_key_release(K_YM);
+				int tt = ms;
+				for (; tt < 5000 && !motion_idle(&C.mo); tt += 10) fx_run(10);
+				CHECK_NEAR(y0 - C.mo.pos[AX_Y], 0.5, 1e-6);
+				if (ms == 40) printf("    a short press: 0.5 mm in %.2f s\n", tt / 1000.0);
+			}
+			/* released just after the hand-over: it brakes from the step's speed, a little past the step */
+			y0 = C.mo.pos[AX_Y];
+			ui_key(K_YP);
+			for (int t = 0; t < 1000 && C.mo.kh_v[AX_Y] <= 0; t += 10) fx_run(10);
+			CHECK(C.mo.kh_v[AX_Y] > 0);
+			ui_key_release(K_YP); fx_until_idle(5000);
+			CHECK(C.mo.pos[AX_Y] - y0 >= 0.5 - 1e-6 && C.mo.pos[AX_Y] - y0 < 0.5 + 0.1);
+			/* held into a limit (the bench box 3 mm ahead): it stops on the limit */
+			bool bl = SET.bench_limits; double bmax = SET.ax[AX_Y].bench_max, bmin = SET.ax[AX_Y].bench_min;
+			SET.bench_limits = true; SET.ax[AX_Y].bench_max = C.mo.pos[AX_Y] + 3; SET.ax[AX_Y].bench_min = C.mo.pos[AX_Y] - 300;
+			double lim = SET.ax[AX_Y].bench_max, over = 0;
+			ui_key(K_YP);
+			for (int t = 0; t < 6000; t += 10) { fx_run(10); over = fmax(over, C.mo.pos[AX_Y] - lim); if (t > 500 && motion_idle(&C.mo)) break; }
+			CHECK(motion_idle(&C.mo) && fabs(C.mo.pos[AX_Y] - lim) < 0.001 && over < 1e-6);
+			ui_key_release(K_YP); fx_until_idle(2000);
+			SET.bench_limits = bl; SET.ax[AX_Y].bench_max = bmax; SET.ax[AX_Y].bench_min = bmin;
+			/* back, for the next round */
+			y0 = C.mo.pos[AX_Y];
+			for (int i = 0; i < 40; i++) { ui_key(K_YM); ui_key_release(K_YM); }
+			fx_until_idle(20000);
+			CHECK_NEAR(y0 - C.mo.pos[AX_Y], 20, 1e-6);
+		}
+		SET.ax[AX_Y] = ax0; SET.queue_ms = q0; SET.jog_jerk = jj0; SET.jog_speed = js0;
+	}
 	/* Reset in the middle of twenty presses: it stops, the rest is dropped */
 	x0 = C.mo.pos[AX_X];
 	for (int i = 0; i < 20; i++) { ui_key(K_XP); ui_key_release(K_XP); }

@@ -722,19 +722,34 @@ static void run_lines(motion_t *m, double dt)
 void motion_jog_cont(motion_t *m, int a, int dir)
 {
 	if (a < 0) { memset(m->jog, 0, sizeof m->jog); memset(m->jramp, 0, sizeof m->jramp); return; }
-	m->jog[a] = dir; m->jramp[a] = false;
+	m->jog[a] = dir; m->jramp[a] = false; m->kh_v[a] = 0;
 	if (dir) m->last_dir[a] = dir;
 }
 
+/* A key's step is paced so that it would begin to brake only after the key can be told held:
+ * JOG_HOLD_S after the press as the operator's finger knows it, plus what the motion runs
+ * ahead of the machine (the queue) and a margin. From rest a step of d at d / this time
+ * reaches its braking point exactly this long after the press (the time lost accelerating is
+ * the time gained by braking later). */
+double motion_jog_step_time(void) { return JOG_HOLD_S + SET.queue_ms / 1000.0 + 0.03; }
+
 /* A jog key pressed (owner 2026-11-08): its step is added to what is still to go, so ten quick
  * presses of 0.5 mm make 5 mm, none lost while the axis moves; the other way drops the rest
- * (the axis brakes and turns). Held on, the key becomes a continuous jog after JOG_HOLD_S at
- * motion_jog_ramp()'s speed; releasing it (motion_jog_cont(a, 0)) brakes. */
+ * (the axis brakes and turns). A key released within its step makes exactly the step. A key
+ * still held where the step would begin to brake does not brake (owner 2026-12-09: the stop
+ * between the step and the ramp made no sense): it goes on at the step's speed and ramps up
+ * from there at JOG_RAMP_A, see run_simple(). Releasing it (motion_jog_cont(a, 0)) brakes. */
 void motion_jog_key(motion_t *m, int a, int dir, double step)
 {
 	if (a < 0 || a >= NAXES || !dir || m->stopping) return;
+	bool fresh = m->kstep[a] * dir <= 0;                  /* nothing of this direction still to go */
 	if (m->kstep[a] * dir < 0) m->kstep[a] = 0;
 	m->kstep[a] += dir * step;
+	/* the step's speed: what is to go, in the step time - never fast, and quick presses that
+	 * add up go faster, never slower, than the one before */
+	double cap = fabs(m->kstep[a]) / motion_jog_step_time();
+	m->kcap[a] = fresh ? cap : fmax(m->kcap[a], cap);
+	m->kh_v[a] = 0;
 	m->jog[a] = dir; m->jramp[a] = true; m->held[a] = step > 0 ? 0 : JOG_HOLD_S;   /* no step (continuous): the ramp at once */
 	m->last_dir[a] = dir;
 }
@@ -746,7 +761,7 @@ double motion_jog_ramp(double t)
 {
 	if (t < JOG_HOLD_S) return 0;
 	if (t < 1) return 1;
-	return 1 + 9 * (t - 1);
+	return 1 + JOG_RAMP_A * (t - 1);
 }
 
 bool motion_jogging(const motion_t *m)
@@ -857,7 +872,19 @@ static void run_simple(motion_t *m, double dt)
 		/* jog keys: the steps pressed go first, at the jog speed, landing exactly; a key held
 		 * on past JOG_HOLD_S then continues from there at the slow ramp (owner 2026-11-08) */
 		bool click = fabs(m->kstep[a]) > 1e-9, ramp = jog && m->jramp[a];
-		double vr = ramp ? motion_jog_ramp(m->held[a]) : 0;
+		/* The key is still held where its step would begin to brake: no braking - the step ends
+		 * here, the axis keeps the speed it has and the slow ramp goes on from it. Decided on the
+		 * real time since the press (held), so a tap released within JOG_HOLD_S always lands on
+		 * its step; a key let go later brakes like any jog. */
+		if (click && ramp && m->held[a] >= JOG_HOLD_S && m->jv[a] * m->jog[a] > 1e-9 && m->kstep[a] * m->jog[a] > 0) {
+			double A = SET.ax[a].accel, J = SET.jog_jerk, v = fabs(m->jv[a]);
+			double left = fabs(m->kstep[a]) - v * dt;        /* after this tick at this speed */
+			if (left <= 0 || v_stop(left, J > 0 ? 0.85 * A : A, J) < v) {
+				m->kstep[a] = 0; click = false;
+				m->kh_v[a] = v; m->kh_t[a] = m->held[a];
+			}
+		}
+		double vr = !ramp ? 0 : m->kh_v[a] > 0 ? m->kh_v[a] + JOG_RAMP_A * fmax(0, m->held[a] - m->kh_t[a]) : motion_jog_ramp(m->held[a]);
 		if (click || (ramp && vr <= 0)) {
 			s = click ? (m->kstep[a] > 0 ? 1 : -1) : m->jog[a];
 			double r = room(m, a, s);
@@ -868,7 +895,7 @@ static void run_simple(motion_t *m, double dt)
 			}
 			if (!click && fabs(m->jv[a]) < 1e-12) continue;      /* held, not yet continuous: wait */
 			dist = click ? fmin(fabs(m->kstep[a]), r) : 0;
-			vcap = approach_vcap(m, a, s, r, fmin(vcap, SET.jog_speed));
+			vcap = approach_vcap(m, a, s, r, fmin(vcap, fmin(SET.jog_speed, click && m->kcap[a] > 0 ? m->kcap[a] : SET.jog_speed)));
 		} else if (jog) {
 			s = m->jog[a]; dist = room(m, a, s);
 			vcap = approach_vcap(m, a, s, dist, fmin(vcap, ramp ? fmin(vr, SET.jog_speed) : SET.jog_speed));

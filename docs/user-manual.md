@@ -143,11 +143,15 @@ Every other key works as usual, F2 Pause and F3 Reset included.
    - **A press moves one step**, and presses add up: ten quick presses of 0.5 mm make
      exactly 5 mm, also when you press faster than the axis moves. Reset (F3) stops it and
      drops what is left.
-   - **Held longer than 0.2 s** the key jogs on continuously, slowly at first so you can
-     still stop within half a millimetre: 1 mm/s for the first second, then faster, 10 mm/s
-     at 2 s, up to the jog speed. Releasing it brakes.
-   - *Continuous* has no step: the key jogs from the press on the same slow ramp, for small
-     continuous moves. The step is set only on the Jog page (F4); the Run page's jog pane shows
+   - **The step is made at its own, modest speed**: the step's distance in about 0.3 s
+     (0.2 s + the motion kept queued + a margin; a 0.5 mm step runs at about 1.8 mm/s), never
+     above the jog speed. A press let go within 0.2 s is exactly the step.
+   - **Held on**, the key jogs on continuously without stopping in between (2026-12-09):
+     where the step would begin to brake, the axis keeps the step's speed and speeds up from
+     there, 9 mm/s more every second, up to the jog speed. The speed never drops between
+     the step and the continuous part. Releasing it brakes, at the axis's acceleration.
+   - *Continuous* has no step: the key jogs from the press on a slow ramp (1 mm/s for the
+     first second, then 9 mm/s more every second), for small continuous moves. The step is set only on the Jog page (F4); the Run page's jog pane shows
      it in its title.
 2. **Shift + the axis key towards the part** sets that axis: with an edge Ø set (Jog setup,
    or Tools › F3) it accounts for the radius (X+ edge → X = −Ø/2). Press the same key again
