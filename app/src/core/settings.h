@@ -72,6 +72,12 @@ typedef struct {
 	double probe_clear, probe_depth;             /* mm: edge / corner macros: out beside the edge, down below the top */
 	double probe_dir_r;                          /* mm: Run jog pane, directional probe: the radius last entered (the default) */
 	int job_order;             /* several JOB parts: 0 one tool at a time (all parts per tool), 1 one part at a time */      /* back to the program after the change: % of rapid */
+	/* tool setter (2026-11-07): a fixed length sensor on the table. An M6 changed by hand
+	 * measures the tool before and after the change and shifts the work Z by the difference */
+	int setter;                /* 0 off, 1 measure at every tool change by hand */
+	double setter_pos[3];      /* machine X Y over the sensor, and the Z the probing starts from */
+	double setter_travel;      /* mm down from setter_pos[2] before giving up */
+	double setter_seek, setter_latch;   /* mm/min: finding it, and the slow back-off that measures */
 } settings_t;
 
 /* ST_PORT: a connector choice (INnn, OUTn, a pulse/dir output) stored as an index into opts,

@@ -16,7 +16,7 @@ void probes_scan(void)
 	int n = macro_scan(all, MACRO_MAX);
 	nprobes = 0;
 	for (int i = 0; i < n; i++) if (!strncasecmp(all[i].name, "probe", 5)) probes[nprobes++] = all[i];
-	if (U.probe >= nprobes) U.probe = nprobes > 0 ? nprobes - 1 : 0;
+	if (U.probe > nprobes) U.probe = nprobes;             /* one past the macros: Tool length */
 }
 
 void work_render(fb_t *fb)
@@ -52,12 +52,11 @@ void work_render(fb_t *fb)
 	gfx_panel(fb, x, py, 360, ph, ui_pane() == 1);
 	if (nprobes < 0) probes_scan();
 	gfx_text(fb, &font_12, x + 10, py + 6, COL_DIM, "PROBE ROUTINES  ·  SELECT ARMS, START RUNS");
-	if (!nprobes) gfx_text(fb, &font_14, x + 12, py + 26, COL_DIM, "No macro-probe-*.nc found");
 	int rows = (ph - 34) / 22, first = U.probe >= rows ? U.probe - rows + 1 : 0;
-	for (int i = first; i < nprobes && i - first < rows; i++) {
+	for (int i = first; i <= nprobes && i - first < rows; i++) {
 		int y = py + 26 + (i - first) * 22;
 		if (ui_pane() == 1 && i == U.probe) gfx_fill(fb, x + 2, y - 2, 356, 22, RGB(0x17, 0x4a, 0x78));
-		gfx_text(fb, &font_14, x + 12, y, COL_TXT, probes[i].name);
+		gfx_text(fb, &font_14, x + 12, y, i < nprobes || SET.setter ? COL_TXT : COL_DIM, i < nprobes ? probes[i].name : "Tool length (fixed setter)");
 	}
 	gfx_panel(fb, x + 368, py, w - 368, ph, false);
 	const char *t[] = { "Several workpieces: give each its own WCS, touch each off in",
@@ -69,6 +68,8 @@ void work_render(fb_t *fb)
 	char pr[120];
 	bool touched = ctl_probe_active();
 	if (!SET.probe_port) snprintf(pr, sizeof pr, "Probe input: not set (Settings > Probe).");
+	else if (ui_pane() == 1 && U.probe == nprobes) snprintf(pr, sizeof pr, !SET.setter ? "Tool length: the tool setter is off (Settings > Tool change)."
+		: ctl_setter_ref_ok() ? "Tool length: the tool in now is measured on the setter." : "Tool length: measures the tool in now on the setter (homed).");
 	else if (ui_pane() == 1 && U.probe < nprobes && probes[U.probe].info[0]) snprintf(pr, sizeof pr, "%.110s", probes[U.probe].info);
 	else if (C.probe_last.valid) {
 		const double *o = WD.wcs[WD.active].off, *p = C.probe_last.at;
@@ -95,13 +96,14 @@ static void set_cell(double v, int ctx) { WD.wcs[ctx / 10].off[ctx % 10] = v; wo
 void work_key(pkey_t k, bool sh)
 {
 	if (ui_pane() == 1) {
+		/* the list: the probe macros, then the one built-in routine - tool length on the fixed setter */
 		if (nprobes < 0) probes_scan();
-		if (k == K_YP) U.probe = CLAMP(U.probe - 1, 0, nprobes > 0 ? nprobes - 1 : 0);
-		if (k == K_YM) U.probe = CLAMP(U.probe + 1, 0, nprobes > 0 ? nprobes - 1 : 0);
+		if (k == K_YP) U.probe = CLAMP(U.probe - 1, 0, nprobes);
+		if (k == K_YM) U.probe = CLAMP(U.probe + 1, 0, nprobes);
 		if ((k == K_SEL || k == K_F6 || k == K_ENTER) && U.probe < nprobes) {
 			arg_t a = { .path = probes[U.probe].path };
 			if (act(C_PROBE, &a, SRC_PANEL)) ctl_toast(false, "%s armed - Start runs it, Reset cancels", probes[U.probe].name);
-		}
+		} else if (k == K_SEL || k == K_F6 || k == K_ENTER) { arg_t a = { .kind = 1 }; act(C_PROBE, &a, SRC_PANEL); }
 		return;
 	}
 	if (k == K_YP) { U.wcs_row = CLAMP(U.wcs_row - 1, 0, NWCS - 1); return; }

@@ -24,6 +24,7 @@ static void setup(void)
 	fx_reset();
 	SET.queue_ms = 50;                       /* as on the unit: probing caps it at 30 ms */
 	SET.probe_port = 5;
+	C.homed = true;                          /* the test moves are in machine coordinates (G53): refused before homing */
 	WD.active = 0;
 	memset(WD.wcs[0].off, 0, sizeof WD.wcs[0].off);
 }

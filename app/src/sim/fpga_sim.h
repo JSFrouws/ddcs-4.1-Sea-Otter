@@ -43,6 +43,9 @@ typedef struct {
 	uint8_t probe_input; bool probe_nc, probe_force;
 	bool box_on; double box_lo[3], box_hi[3];
 	bool bore_on; double bore_x, bore_y, bore_r, bore_top;
+	/* a tool setter (normally open, closes when pressed): the tool tip (spindle Z - tool_len)
+	 * at or below setter_mm[2] within 5 mm of its X/Y. In the machine frame (2000 steps/mm) */
+	uint8_t setter_input; double setter_mm[3], tool_len;
 	bool no_watchdog;               /* tests: pretend the heartbeat is always fresh */
 	/* observed outputs */
 	uint8_t outputs; int pwm; bool beep;

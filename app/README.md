@@ -68,6 +68,7 @@ share) and `/udisk-sda1`, `/udisk-sda` (USB).
 | Vendor home offset `#214/#215` semantics | Ours: "position at switch" (default 0) + back-off | `core/settings.c` |
 | Limit level "High" (NC) with no switches wired (desk unit) | Every limit reads active → LIMIT at start-up; set *Limit/home active when open* OFF on the desk | Settings › Homing & limits |
 | Probing tested in the simulator only, no real probe yet | Check the touch and overtravel at a slow feed first | `core/ctl_tick.c` probe_watch() |
+| Tool setter (M6 measure before/after, Work › Probe › Tool length) tested against the simulator only | Off by default; check it at a slow feed with a hand on the E-stop first | `core/ctl_tick.c` setter_tick() |
 
 ## Layout
 
