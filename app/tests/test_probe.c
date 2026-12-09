@@ -304,7 +304,8 @@ static void test_jog_pane(void)
 	/* Z+: no probe */
 	C.msg[0] = 0;
 	ui_key(K_CANCEL); CHECK(!C.macro_on && strstr(C.msg, "Z+") != NULL);
-	/* macros on keys: the Macros page's F2 puts the selected one on the next key */
+	/* macros on keys: on the Macros page F5 Key, then F1-F4 or F6, puts the selected one on
+	 * that key. A macro keeps its key unless that same key is given to another macro */
 	memset(macro_keys, 0, sizeof macro_keys);
 	U.screen = SCR_MACROS; macros_scan();
 	{
@@ -313,10 +314,41 @@ static void test_jog_pane(void)
 		for (int i = 0; i < n; i++) if (!strcmp(ml[i].name, "Probe Z-")) want = i;
 		CHECK(want >= 0 && ml[want].builtin);
 		U.macro = want;
+		int other = want ? 0 : 1, third = -1;
+		for (int i = 0; i < n; i++) if (i != want && i != other) { third = i; break; }
+		CHECK(n >= 3 && third >= 0);
+		const char *on = ml[other].name, *tn = ml[third].name;
+		extern sk_t ui_sk_shown[7];
+		psnap("53a_macros");
+		CHECK(!ui_sk_shown[1].label && !strcmp(ui_sk_shown[4].label, "Key") && strstr(ui_sk_shown[4].sub, "no key"));
+		ui_key(K_F2); CHECK(!macro_keys[0][0] && !macro_keys[1][0]);   /* F2 is nothing here now */
+		ui_key(K_F5);
+		psnap("53b_macros_assign");
+		CHECK(!strcmp(ui_sk_shown[0].label, "Assign to F1") && !strcmp(ui_sk_shown[0].sub, "free") && !strcmp(ui_sk_shown[5].label, "Assign to F6"));
+		CHECK(!strcmp(ui_sk_shown[4].label, "Key") && ui_sk_shown[4].on == 1);
+		ui_key(K_F1);
+		CHECK(!strcmp(macro_keys[0], "Probe Z-") && strstr(C.msg, "is on F1 now"));
+		U.macro = other; ui_key(K_F5); ui_key(K_F2);        /* a second macro on another key: the first keeps F1 */
+		CHECK(!strcmp(macro_keys[0], "Probe Z-") && !strcmp(macro_keys[1], on));
+		U.macro = third; ui_key(K_F5);
+		psnap("53c_macros_assign_taken");
+		CHECK(!strncmp(ui_sk_shown[0].sub, "Probe Z-", 8) && !strcmp(ui_sk_shown[2].sub, "free"));
+		ui_key(K_F6);                                       /* a third on F6: both stay */
+		CHECK(!strcmp(macro_keys[0], "Probe Z-") && !strcmp(macro_keys[1], on) && !strcmp(macro_keys[4], tn));
+		ui_key(K_F5); ui_key(K_F5);                         /* F5 again: nothing assigned */
+		CHECK(!strcmp(macro_keys[0], "Probe Z-") && !strcmp(macro_keys[1], on) && !strcmp(macro_keys[4], tn));
+		ui_key(K_F5); ui_key(K_YM); ui_key(K_F1);           /* left with another key: F1 arms again, assigns nothing */
+		CHECK(!strcmp(macro_keys[0], "Probe Z-"));
+		act(C_STOP, NULL, SRC_PANEL); U.screen = SCR_MACROS;
+		U.macro = other; ui_key(K_F5); ui_key(K_F1);        /* the same key to another macro: that one loses it */
+		CHECK(!strcmp(macro_keys[0], on) && !macro_keys[1][0] && !strcmp(macro_keys[4], tn) && strstr(C.msg, "Probe Z- has no key any more"));
+		ui_key(K_F5);
+		ui_key(K_F1);                                       /* its own key again: taken off */
+		CHECK(!macro_keys[0][0] && strstr(C.msg, "has no key now"));
+		U.macro = third; ui_key(K_F5); ui_key(K_F6);
+		CHECK(!macro_keys[4][0]);
+		U.macro = want; ui_key(K_F5); ui_key(K_F6);
 	}
-	ui_key(K_F2);
-	CHECK(!strcmp(macro_keys[0], "Probe Z-"));
-	ui_key(K_F2); ui_key(K_F2); ui_key(K_F2); ui_key(K_F2);   /* F2, F3, F4, F6 */
 	CHECK(!macro_keys[0][0] && !strcmp(macro_keys[4], "Probe Z-"));
 	memset(macro_keys, 0, sizeof macro_keys);
 	macro_keys_load();                                         /* kept */

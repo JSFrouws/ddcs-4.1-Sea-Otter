@@ -377,7 +377,7 @@ static void dir_probe(int ax, int dir)
 
 static void key_macro(int slot)
 {
-	if (!macro_keys[slot][0]) { ctl_toast(true, "Nothing on %s - Macros page, F2 puts a macro on a key", macro_key_name(slot)); return; }
+	if (!macro_keys[slot][0]) { ctl_toast(true, "Nothing on %s - Macros page: F5 Key puts a macro on a key", macro_key_name(slot)); return; }
 	arg_t a = { .path = macro_keys[slot] };
 	if (!act(C_MACRO, &a, SRC_PANEL) || !C.macro_on) return;
 	act(C_START, NULL, SRC_PANEL);                        /* the key is the start: a quick way to run it */
@@ -425,7 +425,7 @@ static void jog_pane_sk(sk_t sk[7])
 	case 2:
 		for (int s = 0; s < MACRO_KEYS; s++) {
 			int i = s == 4 ? 5 : s;
-			snprintf(sub[s], sizeof sub[s], "%s", macro_keys[s][0] ? "macro" : "Macros: F2");
+			snprintf(sub[s], sizeof sub[s], "%s", macro_keys[s][0] ? "macro" : "Macros: F5");
 			sk[i] = (sk_t){ macro_keys[s][0] ? macro_keys[s] : "—", sub[s], macro_keys[s][0] ? 0 : COL_DIM2, macro_keys[s][0] ? ui_sk_macro() : SK_OFF };
 		}
 		sk[4] = (sk_t){ "Probe·Macro", "F5 = done", 0, 1 };

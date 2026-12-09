@@ -572,9 +572,13 @@ would leave the soft or bench limits is refused at Start, like a program.
 | **`macros`** folder on the **CNCDISK** network share (`/local/macros`) | **your own**: copy `.nc` files there from a PC, no USB stick or restart needed (F4 Rescan on the Macros page) |
 | *built in* | **Probe X+, X−, Y+, Y−, Z−**: one probe move in that direction (two touches with a slow feed set), then back off. They set nothing themselves; the Run page's jog pane (§ 3.5a) asks the value afterwards. Always there, can't be changed or removed (2026-11-08) |
 
-**On a key** (2026-11-08): on the Macros page, **F2 Key** puts the selected macro on the next
-key in turn: F1, F2, F3, F4, F6, then none again (the row says *Run, jog pane: F5 + F1*).
-A key holds one macro; putting another on it replaces the first. On the Run page, in the jog
+**On a key**: on the Macros page pick the macro and press **F5 Key** (its second line says
+which key the macro has now). The soft keys then read *Assign to F1*, *F2*, *F3*, *F4* and
+*F6*, each with the macro that holds it now, or *free*. Press one to put the macro there; **F5
+again** leaves without assigning. The macro's own key (*this one: take off*) removes it from
+that key. A key holds one macro and a macro has one key: a macro keeps its key unless that
+same key is given to another macro, which the message then says (the row in the list shows
+*Run, jog pane: F5 + F1*). On the Run page, in the jog
 pane, **F5** and then that key runs the macro at once. The keys are kept per machine (next to
 the work offsets, `<work data>.keys`). Over the network: `GET macros` shows each macro's key,
 `POST macros/keys` sets them, `macros/file` reads, writes and deletes your own macros

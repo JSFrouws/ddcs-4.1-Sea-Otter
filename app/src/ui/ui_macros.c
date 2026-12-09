@@ -8,15 +8,17 @@
 
 static macro_t list[MACRO_MAX];
 static int nlist = -1;
+static bool assign;                                /* F5 Key: F1-F4 and F6 choose the key now */
 
-void macros_scan(void) { nlist = macro_scan(list, MACRO_MAX); if (U.macro >= nlist) U.macro = nlist > 0 ? nlist - 1 : 0; }
+/* also on coming to the page (ui_goto): the choice of a key does not wait there */
+void macros_scan(void) { nlist = macro_scan(list, MACRO_MAX); if (U.macro >= nlist) U.macro = nlist > 0 ? nlist - 1 : 0; assign = false; }
 
 void macros_render(fb_t *fb)
 {
 	if (nlist < 0) macros_scan();
 	int top = BODY_Y + ui_banner_h() + 8, bot = SCR_H - SK_H - 8, x = 8, w = CONTENT_W - 16;
 	gfx_panel(fb, x, top, w, bot - top, true);
-	gfx_text(fb, &font_12, x + 10, top + 6, COL_DIM, "MACROS  ·  Y± PICK  ·  SELECT / ENTER ARMS IT ON THE RUN PAGE  ·  F4 RESCAN");
+	gfx_text(fb, &font_12, x + 10, top + 6, COL_DIM, "MACROS  ·  Y± PICK  ·  SELECT / ENTER ARMS IT ON THE RUN PAGE  ·  F5 PUTS IT ON A KEY");
 	int rows = (bot - top - 110) / 40;
 	int first = CLAMP(U.macro - rows + 1, 0, nlist > rows ? nlist - rows : 0);
 	for (int i = first; i < nlist && i < first + rows; i++) {
@@ -47,38 +49,64 @@ void macros_render(fb_t *fb)
 void macros_sk(sk_t sk[7])
 {
 	bool none = U.macro < 0 || U.macro >= nlist;          /* nothing under the cursor */
+	if (assign && !none) {                               /* the keys of the Run page's jog pane, F5 mode */
+		static char lab[MACRO_KEYS][16], sub[MACRO_KEYS][24];
+		const char *nm = list[U.macro].name;
+		for (int s = 0; s < MACRO_KEYS; s++) {
+			bool own = macro_keys[s][0] && !strcasecmp(macro_keys[s], nm);
+			snprintf(lab[s], sizeof lab[s], "Assign to %s", macro_key_name(s));
+			if (own) snprintf(sub[s], sizeof sub[s], "this one: take off");
+			else snprintf(sub[s], sizeof sub[s], "%.20s", macro_keys[s][0] ? macro_keys[s] : "free");
+			sk[s == 4 ? 5 : s] = (sk_t){ lab[s], sub[s], own ? COL_CYAN : macro_keys[s][0] ? COL_AMBER : 0 };
+		}
+		sk[4] = (sk_t){ "Key", "F5 = back", 0, 1 };
+		return;
+	}
 	sk[0] = (sk_t){ "Arm", "→ Run page", 0, none ? SK_OFF : ui_sk_macro() };
 	static char k2[24];
 	int ks = U.macro >= 0 && U.macro < nlist ? macro_key_of(list[U.macro].name) : -1;
-	if (ks >= 0) snprintf(k2, sizeof k2, "on F5 + %s", macro_key_name(ks)); else snprintf(k2, sizeof k2, "none");
-	sk[1] = (sk_t){ "Key", k2, ks >= 0 ? COL_CYAN : 0, none ? SK_OFF : 0 };
+	if (ks >= 0) snprintf(k2, sizeof k2, "now: F5 + %s", macro_key_name(ks)); else snprintf(k2, sizeof k2, "now: no key");
+	sk[4] = (sk_t){ "Key", k2, ks >= 0 ? COL_CYAN : 0, none ? SK_OFF : 0 };
 	sk[3] = (sk_t){ "Rescan", "folders" };
 }
 
-/* F2: the selected macro on the next key (none, F1, F2, F3, F4, F6, none ...): Run page, jog
- * pane, F5 then that key runs it (user 2026-11-08). A key holds one macro */
-static void next_key(void)
+/* F5 Key, then F1-F4 or F6: the selected macro on that key (Run page, jog pane, F5 then that
+ * key runs it; user 2026-11-08). A key holds one macro and a macro has one key. It was F2
+ * stepping the macro from key to key, and every step threw out the macro that held the key
+ * it passed (owner 2026-12-10): now only the key that is chosen changes hands */
+static void assign_key(int slot)
 {
-	if (U.macro < 0 || U.macro >= nlist) return;
-	const char *nm = list[U.macro].name;
-	int cur = macro_key_of(nm), nx = cur + 1;
+	const char *nm = list[U.macro].name, *kn = macro_key_name(slot);
+	int cur = macro_key_of(nm);
+	char was[48];
+	snprintf(was, sizeof was, "%s", macro_keys[slot]);
 	if (cur >= 0) macro_keys[cur][0] = 0;
-	if (nx < MACRO_KEYS) {
-		if (macro_keys[nx][0]) ctl_toast(false, "%s replaces %s on %s", nm, macro_keys[nx], macro_key_name(nx));
-		snprintf(macro_keys[nx], sizeof macro_keys[nx], "%s", nm);
-	}
+	if (cur != slot) snprintf(macro_keys[slot], sizeof macro_keys[slot], "%s", nm);
 	if (macro_keys_save()) { ctl_toast(true, "Could not save the macro keys"); return; }
-	if (nx < MACRO_KEYS && !strstr(C.msg, "replaces")) ctl_toast(false, "%s: Run, jog pane, F5 + %s", nm, macro_key_name(nx));
-	else if (nx >= MACRO_KEYS) ctl_toast(false, "%s: on no key", nm);
+	if (cur == slot) ctl_toast(false, "%s taken off %s: it has no key now", nm, kn);
+	else if (was[0]) ctl_toast(false, "%s is on %s now (Run, jog pane: F5 then %s). %s has no key any more", nm, kn, kn, was);
+	else ctl_toast(false, "%s is on %s now (Run page, jog pane: F5, then %s)", nm, kn, kn);
 }
+
 
 void macros_key(pkey_t k, bool sh)
 {
 	if (nlist < 0) macros_scan();
+	bool none = U.macro < 0 || U.macro >= nlist;
+	if (assign) {                                       /* a key is being chosen */
+		int slot = k == K_F6 ? 4 : k >= K_F1 && k <= K_F4 ? (int)(k - K_F1) : -1;
+		assign = false;
+		if (slot >= 0 && !none) assign_key(slot);
+		if (slot >= 0 || k == K_F5) return;                /* F5 again: nothing assigned */
+	}
+	if (k == K_F5) {
+		if (none) { ctl_toast(true, "No macro selected"); return; }
+		assign = true;
+		return;
+	}
 	if (k == K_YP) { U.macro = CLAMP(U.macro - 1, 0, nlist > 0 ? nlist - 1 : 0); return; }
 	if (k == K_YM) { U.macro = CLAMP(U.macro + 1, 0, nlist > 0 ? nlist - 1 : 0); return; }
 	if (k == K_F4) { macros_scan(); ctl_toast(false, "%d macros", nlist); return; }
-	if (k == K_F2) { next_key(); return; }
 	if (k != K_F1 && k != K_SEL && k != K_ENTER) return;
 	if (U.macro < 0 || U.macro >= nlist) return;
 	arg_t a = { .path = list[U.macro].path };
