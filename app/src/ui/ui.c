@@ -115,13 +115,19 @@ void ui_goto(scr_t s)
 	if (U.screen == SCR_WORK) { extern void probes_scan(void); probes_scan(); }
 }
 
-/* While a program runs the Run page's focus is the toolpath pane, so the listing follows the
- * running line: every start (panel, API, resume from Hold, after a tool change) lands here,
- * and Tab stays there until the run holds or ends (owner: the listing stayed on the picked
- * resume line while the machine ran on) */
+/* Every start (panel, API, resume from Hold, after a tool change) puts the Run page on the
+ * toolpath pane, where the listing follows the running line (owner: the listing stayed on the
+ * picked resume line while the machine ran on). Tab may go to the Program pane during the run:
+ * it follows there too until Enter makes it browse (U.run_nav); Cancel follows again. On Hold
+ * the pane browses, from the line the run stopped on unless it was browsing already. */
 static void run_follow(void)
 {
-	if (C.m == M_RUN && U.pane[SCR_RUN] % 3 != 0) { U.pane[SCR_RUN] = 0; U.rjmode = 0; U.dirty = true; }
+	static mstate_t last;
+	mstate_t m = C.m;
+	if (m == M_RUN && last != M_RUN) { U.pane[SCR_RUN] = 0; U.rjmode = 0; U.run_nav = false; U.dirty = true; }
+	if (m == M_HOLD && last == M_RUN && !U.run_nav && C.prog.loaded) U.prog_line = CLAMP(ctl_cur_line(), 0, C.prog.nlines - 1);
+	if (m != M_RUN) U.run_nav = false;
+	last = m;
 }
 
 /* MODE swaps Run and Jog; while a program runs it always returns to it, from any screen
@@ -133,10 +139,9 @@ static void toggle_mode(void)
 	ui_goto(U.screen == SCR_JOG ? SCR_RUN : SCR_JOG);
 }
 
-void ui_key(pkey_t k)
+static void key_do(pkey_t k)
 {
 	U.dirty = true;
-	run_follow();
 	bool sh = U.shift;
 	bool moving = ctl_busy() || !motion_idle(&C.mo);
 	/* the HMI message box is up: Shift+F7 acknowledges it on every screen (even over the digit
@@ -192,8 +197,7 @@ void ui_key(pkey_t k)
 		int n = ui_npanes(U.screen), p = (U.pane[U.screen] + (sh ? n - 1 : 1)) % n;
 		/* Run's jog pane only while no program runs (user 2026-11-08) */
 		if (U.screen == SCR_RUN && p == 2 && !run_jog_allowed()) p = (p + (sh ? n - 1 : 1)) % n;
-		/* nor the listing while it runs: it follows the running line (on Hold it can be browsed) */
-		if (U.screen == SCR_RUN && C.m == M_RUN) { p = 0; ctl_toast(false, "The listing follows the program while it runs - Pause to browse it"); }
+		if (U.screen == SCR_RUN) U.run_nav = false;        /* tabbing in while it runs: the listing follows */
 		U.pane[U.screen] = p; U.rjmode = 0;
 	}
 	else switch (U.screen) {
@@ -209,6 +213,9 @@ void ui_key(pkey_t k)
 	default: break;
 	}
 }
+
+/* a start is seen before the key (a Tab after it counts from the toolpath) and after it */
+void ui_key(pkey_t k) { run_follow(); key_do(k); run_follow(); }
 
 void ui_key_release(pkey_t k) { jog_key_release(k); U.dirty = true; }
 

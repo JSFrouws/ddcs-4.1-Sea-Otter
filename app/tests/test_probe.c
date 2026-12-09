@@ -253,7 +253,8 @@ static void test_jog_pane(void)
 	memset(macro_keys, 0, sizeof macro_keys); macro_keys_save();
 	/* F6 Outputs: OUT1 spindle (F6), OUT2 coolant, OUT3 free ("OUT3") */
 	SET.out_spindle = 1; SET.out_flood = 2; SET.out_aux = 0; SET.out_enable = 0;
-	U.rjmode = 0;
+	CHECK(ui_pane() == 0);                                     /* the macro's start put the page on the toolpath */
+	U.pane[SCR_RUN] = 2; U.rjmode = 0;
 	ui_key(K_F6); CHECK(U.rjmode == 3);
 	psnap("52_run_outputs");
 	ui_key(K_F2); fx_run(20);
@@ -276,7 +277,9 @@ static void test_jog_pane(void)
 		act(C_LOAD, &a, SRC_PANEL);
 		act(C_START, NULL, SRC_PANEL);
 		CHECK(C.m == M_RUN && !run_jog_allowed());
-		ui_key(K_TAB);
+		ui_key(K_TAB);                                           /* the start put it on the toolpath: Program, */
+		CHECK(ui_pane() == 1);
+		ui_key(K_TAB);                                           /* then the toolpath again */
 		CHECK(ui_pane() == 0);
 		fx_until_idle(60000);
 	}

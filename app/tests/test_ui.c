@@ -454,7 +454,7 @@ void test_ui(void)
 	{
 		static char lp[4096];
 		int o = snprintf(lp, sizeof lp, "G21 G90 G54\nG0 X10 Y10\n");
-		for (int i = 0; i < 150; i++) o += snprintf(lp + o, sizeof lp - o, "G1 X%d F900\n", i & 1 ? 10 : 11);
+		for (int i = 0; i < 220; i++) o += snprintf(lp + o, sizeof lp - o, "G1 X%d F900\n", i & 1 ? 10 : 11);
 		snprintf(lp + o, sizeof lp - o, "M30\n");
 		arg_t ld = { .path = "long.nc", .text = lp, .len = strlen(lp) };
 		const uint16_t curc = RGB(0x17, 0x4a, 0x78);            /* the running line's bar */
@@ -465,7 +465,7 @@ void test_ui(void)
 		C.armed = ARM_RUN; U.view.iso = false; U.view.saver = false;
 		for (int via = 0; via < 2; via++) {                     /* 0 = panel F1, 1 = the API's start */
 			act(C_LOAD, &ld, SRC_PANEL);
-			CHECK(C.load_ok && C.prog.nlines > 150);
+			CHECK(C.load_ok && C.prog.nlines > 220);
 			U.screen = SCR_RUN; U.pane[SCR_RUN] = 0;
 			ui_render(&fb);
 			ui_key(K_TAB); CHECK(ui_pane() == 1);               /* the Program pane: a line is picked */
@@ -480,22 +480,72 @@ void test_ui(void)
 			int bar = 0;                                        /* the running line is in the listing */
 			for (int y = BODY_Y; y < SCR_H - SK_H; y++) bar += fb.px[y * SCR_W + 312] == curc;
 			CHECK(bar >= 10);
-			ui_key(K_TAB); CHECK(ui_pane() == 0);               /* while it runs Tab stays there */
-			ui_key(K_TAB); CHECK(ui_pane() == 0);
+			/* Tab reaches the Program pane during the run. It follows the running line; Enter
+			 * browses (the listing stays, the arrows scroll), Cancel follows again - and neither
+			 * touches the resume point */
+			pendant_t q = { .held = true, .axis = -1, .mult = 1 };
+			int rl0 = C.resume_line, f0 = C.mo.feed_ov;
+			ui_key(K_TAB); CHECK(ui_pane() == 1 && run_following());
+			ui_key(K_YM); ui_key(K_XP); CHECK(U.prog_line == 3);   /* following: the arrows do nothing */
+			ui_render(&fb);
+			bar = 0;
+			for (int y = BODY_Y; y < SCR_H - SK_H; y++) bar += fb.px[y * SCR_W + 312] == curc;
+			CHECK(bar >= 10);                                   /* still on the running line */
 			if (via == 0) snap("13c_run_listing_follows");
-			/* on Hold the listing can be browsed; Start puts the focus back */
+			ui_pendant(&q, 0); C.pend.mult = 1;
+			ui_pendant(&q, -4);                                 /* following: the wheel is the feed override */
+			CHECK(C.mo.feed_ov == f0 + 2 && U.prog_line == 3);
+			ui_pendant(&q, 4);
+			CHECK(C.mo.feed_ov == f0);
+			ui_key(K_ENTER);                                    /* browse, from the running line */
+			CHECK(U.run_nav && !run_following() && U.prog_line >= 80 && C.resume_line == rl0);
+			int at = U.prog_line;
+			ui_key(K_YP); CHECK(U.prog_line == at - 1);
+			ui_key(K_XM); CHECK(U.prog_line == at - 11);
+			ui_key(K_ENTER); ui_key(K_SEL);
+			CHECK(U.run_nav && U.prog_line == at - 11 && C.resume_line == rl0 && C.m == M_RUN);
+			C.pend.mult = 10;
+			ui_pendant(&q, -4);                                 /* browsing: the wheel scrolls, no override */
+			CHECK(U.prog_line == at - 1 && C.mo.feed_ov == f0 && C.mo.spin_ov == 100);
+			C.pend.mult = 1;
+			ui_pendant(&q, 4);
+			CHECK(U.prog_line == at - 2 && C.mo.feed_ov == f0);
+			for (int i = 0; i < 6000 && C.m == M_RUN && ctl_cur_line() < at + 30; i++) fx_run(10);
+			CHECK(C.m == M_RUN && ctl_cur_line() >= at + 30);
+			ui_render(&fb);
+			bar = 0;
+			for (int y = BODY_Y; y < SCR_H - SK_H; y++) bar += fb.px[y * SCR_W + 312] == curc;
+			CHECK(bar == 0 && U.prog_line == at - 2);           /* the listing stayed, the run went on */
+			if (via == 0) snap("13d_run_listing_browsing");
+			ui_key(K_CANCEL);                                   /* back to the running line */
+			CHECK(run_following() && ui_pane() == 1 && C.resume_line == rl0);
+			ui_render(&fb);
+			bar = 0;
+			for (int y = BODY_Y; y < SCR_H - SK_H; y++) bar += fb.px[y * SCR_W + 312] == curc;
+			CHECK(bar >= 10);
+			ui_key(K_ENTER); ui_key(K_TAB); ui_key(K_TAB);      /* tabbing away and back in: following again */
+			CHECK(ui_pane() == 1 && run_following());
+			/* on Hold the pane browses by itself, from the line the run stopped on; the wheel
+			 * scrolls there; Start puts the focus back on the toolpath, following */
 			ui_key(K_F2);
 			for (int i = 0; i < 2000 && C.m != M_HOLD; i++) fx_run(10);
 			CHECK(C.m == M_HOLD);
 			ui_render(&fb);
-			ui_key(K_TAB); CHECK(ui_pane() == 1);
-			ui_render(&fb); CHECK(ui_pane() == 1);
+			CHECK(ui_pane() == 1 && !run_following() && U.prog_line == ctl_cur_line());
+			at = U.prog_line;
+			q.held = true; ui_pendant(&q, 0); C.pend.mult = 1;
+			ui_pendant(&q, -4);
+			CHECK(U.prog_line == at + 1 && C.mo.feed_ov == f0);
+			q.held = false; ui_pendant(&q, 0);
+			ui_key(K_YP); CHECK(U.prog_line == at);
 			ui_key(K_TAB); CHECK(ui_pane() == 0);               /* the jog pane stays closed */
 			ui_key(K_TAB); CHECK(ui_pane() == 1);
 			if (via == 0) ui_key(K_F1); else CHECK(act(C_START, NULL, SRC_API));
 			CHECK(C.m == M_RUN);
 			ui_render(&fb);
-			CHECK(ui_pane() == 0);
+			CHECK(ui_pane() == 0 && !U.run_nav);
+			ui_key(K_TAB); CHECK(ui_pane() == 1 && run_following());
+			ui_key(K_TAB); CHECK(ui_pane() == 0);
 			act(C_STOP, NULL, SRC_PANEL);
 			fx_until_idle(5000);
 			CHECK(C.m == M_IDLE);

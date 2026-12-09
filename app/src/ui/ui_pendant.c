@@ -1,7 +1,9 @@
 /* Pendant (optional - every action also has a panel key):
  *   wheel, hold released ........ MOVE: cursor / list focus / turn the view, never changes values
  *   wheel, hold, axis OFF ........ CHANGE: digit, field value, tilt, program scrub (X1/X10/X100);
- *                                  while running: X1 feed %, X10 spindle %, X100 nothing
+ *                                  while running: X1 feed %, X10 spindle %, X100 nothing;
+ *                                  Run's Program pane while it browses (Enter there, or on
+ *                                  Hold): the wheel scrolls the listing, no override
  *   wheel, hold, axis X/Y/Z/4 .... JOG 0.001 / 0.010 / 0.100 mm per detent (state machine permitting)
  *   quick press of hold (< quick_ms, no turning, axis OFF) = Enter on the focused item
  * Positions 5 and 6 of the axis switch have no wires: they read exactly like OFF.
@@ -41,7 +43,8 @@ void ui_pendant_change(int n)
 {
 	U.dirty = true;
 	if (U.ed.on) { ui_editor_turn(n); return; }
-	if (C.m == M_RUN || C.m == M_HOLD) {
+	bool browse = U.screen == SCR_RUN && ui_pane() == 1 && !run_following();   /* the listing is the wheel's */
+	if ((C.m == M_RUN || C.m == M_HOLD) && !browse) {
 		int mult = C.pend.mult;
 		if (mult == 100) return;                                     /* X100 changes nothing here (owner: no 10 % feed steps) */
 		arg_t a = { .kind = mult == 10 ? 1 : 0, .delta = n * 2 };    /* 2 % per click: X1 feed, X10 spindle */

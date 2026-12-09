@@ -80,6 +80,10 @@ int ui_pick_line(void)
 	return C.resume_line;
 }
 
+/* the Program pane while a program runs: it follows the running line until Enter makes it
+ * browse (U.run_nav); Cancel follows again. On Hold and when stopped it always browses. */
+bool run_following(void) { return C.m == M_RUN && !U.run_nav; }
+
 void run_render(fb_t *fb)
 {
 	int top = BODY_Y + ui_banner_h() + 8, bot = SCR_H - SK_H - 8, h = bot - top;
@@ -180,7 +184,8 @@ void run_render(fb_t *fb)
 		}
 		return;
 	}
-	int anchor = ui_pane() == 1 ? U.prog_line : cl;
+	bool nav = ui_pane() == 1 && !run_following();          /* the picked line, not the running one */
+	int anchor = nav ? U.prog_line : cl;
 	int rows = (ph - 40) / 20;
 	int first = CLAMP(anchor - (gv ? rows / 3 : 2), 0, C.prog.nlines > rows ? C.prog.nlines - rows : 0);
 	int pk = ui_pick_line(), from = C.m == M_RUN || C.m == M_HOLD || C.m == M_TOOL ? C.run_from : 0;
@@ -188,7 +193,7 @@ void run_render(fb_t *fb)
 		int n = first + i, ly = py + 6 + i * 20;
 		bool cur = n == cl && (C.m == M_RUN || C.m == M_HOLD), done = n < cl || (C.work_done >= 0 && n <= C.work_done && !cur);
 		if (cur) gfx_fill(fb, vx + 2, ly - 1, vw - 4, 20, RGB(0x17, 0x4a, 0x78));
-		if (ui_pane() == 1 && n == U.prog_line) { gfx_fill(fb, vx + 2, ly - 1, vw - 4, 20, RGB(0x4a, 0x3a, 0x1c)); gfx_fill(fb, vx + 2, ly - 1, 3, 20, COL_AMBER); }
+		if (nav && n == U.prog_line) { gfx_fill(fb, vx + 2, ly - 1, vw - 4, 20, RGB(0x4a, 0x3a, 0x1c)); gfx_fill(fb, vx + 2, ly - 1, 3, 20, COL_AMBER); }
 		if (n == C.resume_line) gfx_fill(fb, vx + 2, ly - 1, 3, 20, COL_AMBER);
 		char ln[16], t[200];
 		snprintf(ln, sizeof ln, "%d", n + 1);
@@ -199,11 +204,13 @@ void run_render(fb_t *fb)
 	}
 	gfx_fill(fb, vx + 1, py + ph - 30, vw - 2, 1, COL_EDGE);
 	int rp = ctl_resume_part();
-	if (C.resume_line >= 0 && rp >= 0) snprintf(b, sizeof b, "Resume @ line %d on G%d  ·  Modify / A+ = other part  ·  Start restores the state, approach at safe Z", C.resume_line + 1, 54 + rp);
+	bool runhint = ui_pane() == 1 && C.m == M_RUN;         /* how to switch following / browsing */
+	if (runhint) snprintf(b, sizeof b, U.run_nav ? "Browsing  ·  Cancel = back to the running line" : "Following the run  ·  Enter = browse the G-code");
+	else if (C.resume_line >= 0 && rp >= 0) snprintf(b, sizeof b, "Resume @ line %d on G%d  ·  Modify / A+ = other part  ·  Start restores the state, approach at safe Z", C.resume_line + 1, 54 + rp);
 	else if (C.resume_line >= 0) snprintf(b, sizeof b, "Resume @ line %d  ·  Start restores the modal state and approaches at safe Z", C.resume_line + 1);
 	else if (C.work_done >= 0 && C.m != M_RUN) snprintf(b, sizeof b, "Work done up to line %d  ·  Tab → Program, Select on a line resumes there", C.work_done + 1);
 	else snprintf(b, sizeof b, "Tab → Program:  Y± line  ·  X± 10 lines  ·  Select = resume here");
-	gfx_text_fit(fb, &font_12, vx + 10, py + ph - 24, vw - 20, C.resume_line >= 0 ? COL_AMBER : COL_DIM, b);
+	gfx_text_fit(fb, &font_12, vx + 10, py + ph - 24, vw - 20, runhint ? (U.run_nav ? COL_AMBER : COL_CYAN) : C.resume_line >= 0 ? COL_AMBER : COL_DIM, b);
 }
 
 /* going back to line 1 always takes a second Reset (user 2026-10-24): the first one asks */
@@ -512,6 +519,12 @@ void run_key(pkey_t k, bool sh)
 	if (!C.prog.loaded) {
 		if (k == K_SEL || k == K_ENTER) ctl_toast(true, "No program loaded - Page R, F4 Files to load one");
 		return;
+	}
+	if (C.m == M_RUN) {                                    /* running: Enter browses, Cancel follows - never the resume point */
+		bool enter = k == K_ENTER || k == K_SEL;
+		if (!U.run_nav) { if (enter) { U.run_nav = true; U.prog_line = CLAMP(ctl_cur_line(), 0, n - 1); } return; }   /* from the running line */
+		if (k == K_CANCEL) { U.run_nav = false; return; }
+		if (enter) return;
 	}
 	if (k == K_MOD) {                                      /* multi-part job: which part to resume on */
 		int j[NWCS], nj = 0, at = -1;
