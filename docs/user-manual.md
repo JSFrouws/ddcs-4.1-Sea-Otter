@@ -365,6 +365,10 @@ coolant) and approaches it: Z up, XY across, then down.
 - **Back to the beginning** takes **two** Resets. The first asks *"Go back to the
   BEGINNING (line 1)?"* in an amber banner. A second Reset within 5 s confirms; any other key keeps
   the line. On a paused program the same two Resets end the run and go back to line 1.
+- **Back to the active line**: stopped, in the Program pane, **Cancel** puts the cursor on
+  the line the next Start begins from: the resume point (where the last run stopped), else
+  line 1. With the cursor already on that line, Cancel clears the resume point (Start then
+  begins at line 1). The line at the bottom of the pane says which of the two Cancel does.
 - **Another line**: Run → **Tab** → Program, pick it (**Y±** one line, **X±** ten), **Select**.
   Or **Shift + F5 Goto line**: type the line number in the digit editor. Beside it, a list
   shows good places to continue from. These are the program's **sections** (comment lines that start a

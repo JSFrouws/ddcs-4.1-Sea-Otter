@@ -804,6 +804,21 @@ void test_ui(void)
 			CHECK(ui_spindle_sk().on != SK_OFF);                /* stopped: the key is free again */
 			ui_key(K_F6); CHECK(C.spindle);
 			ui_key(K_F6); CHECK(!C.spindle);
+			/* stopped, in the Program pane: Cancel goes to the line Start begins from (the resume
+			 * point, else line 1); already on it, Cancel clears the resume point as before */
+			act(C_LOAD, &ld, SRC_PANEL);
+			U.pane[SCR_RUN] = 1; C.resume_line = 120; U.prog_line = 30;
+			ui_render(&fb); snap("15a_stopped_cancel_hint");
+			ui_key(K_CANCEL);
+			CHECK(U.prog_line == 120 && C.resume_line == 120 && strstr(C.msg, "Line 121"));
+			ui_render(&fb); snap("15b_stopped_on_resume_line");
+			ui_key(K_CANCEL);
+			CHECK(U.prog_line == 120 && C.resume_line == -1 && strstr(C.msg, "Resume point cleared"));
+			ui_key(K_CANCEL);
+			CHECK(U.prog_line == 0 && C.resume_line == -1 && strstr(C.msg, "Line 1:"));
+			C.msg[0] = 0;
+			ui_key(K_CANCEL);                                   /* on line 1, nothing to clear */
+			CHECK(U.prog_line == 0 && C.resume_line == -1 && !C.msg[0]);
 			C.resume_line = -1; C.work_done = -1;
 			U.pane[SCR_RUN] = 0; U.rjmode = 0;
 		}

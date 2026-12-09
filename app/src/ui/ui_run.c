@@ -84,6 +84,10 @@ int ui_pick_line(void)
  * browse (U.run_nav); Cancel follows again. On Hold and when stopped it always browses. */
 bool run_following(void) { return C.m == M_RUN && !U.run_nav; }
 
+/* the line the next Start begins from: the resume point (where the last run stopped, or the
+ * line picked), else line 1 */
+static int run_start_line(void) { return C.prog.loaded && C.resume_line > 0 ? CLAMP(C.resume_line, 0, C.prog.nlines - 1) : 0; }
+
 void run_render(fb_t *fb)
 {
 	int top = BODY_Y + ui_banner_h() + 8, bot = SCR_H - SK_H - 8, h = bot - top;
@@ -205,7 +209,12 @@ void run_render(fb_t *fb)
 	gfx_fill(fb, vx + 1, py + ph - 30, vw - 2, 1, COL_EDGE);
 	int rp = ctl_resume_part();
 	bool runhint = ui_pane() == 1 && C.m == M_RUN;         /* how to switch following / browsing */
+	bool stophint = ui_pane() == 1 && !ctl_busy() && C.m != M_TOOL;   /* stopped, in the pane: what Cancel does */
 	if (runhint) snprintf(b, sizeof b, U.run_nav ? "Browsing  ·  Cancel = back to the running line" : "Following the run  ·  Enter = browse the G-code");
+	else if (stophint && U.prog_line != run_start_line())
+		snprintf(b, sizeof b, C.resume_line > 0 ? "Cancel = to line %d, where Start resumes  ·  Select = resume here  ·  Y± line  ·  X± 10" : "Cancel = to line %d, where Start begins  ·  Select = resume here  ·  Y± line  ·  X± 10", run_start_line() + 1);
+	else if (stophint && C.resume_line >= 0 && rp >= 0) snprintf(b, sizeof b, "Resume @ line %d on G%d  ·  Cancel = clear the resume point  ·  Modify / A+ = other part", C.resume_line + 1, 54 + rp);
+	else if (stophint && C.resume_line >= 0) snprintf(b, sizeof b, "Resume @ line %d  ·  Cancel = clear the resume point  ·  Start approaches at safe Z", C.resume_line + 1);
 	else if (C.resume_line >= 0 && rp >= 0) snprintf(b, sizeof b, "Resume @ line %d on G%d  ·  Modify / A+ = other part  ·  Start restores the state, approach at safe Z", C.resume_line + 1, 54 + rp);
 	else if (C.resume_line >= 0) snprintf(b, sizeof b, "Resume @ line %d  ·  Start restores the modal state and approaches at safe Z", C.resume_line + 1);
 	else if (C.work_done >= 0 && C.m != M_RUN) snprintf(b, sizeof b, "Work done up to line %d  ·  Tab → Program, Select on a line resumes there", C.work_done + 1);
@@ -556,5 +565,12 @@ void run_key(pkey_t k, bool sh)
 		if (ctl_busy()) { ctl_toast(true, "Stop the program before choosing a resume line"); return; }
 		C.resume_line = U.prog_line;
 		ctl_toast(false, "Resume line %d - Start restores state, approaches at safe Z", U.prog_line + 1);
-	} else if (k == K_CANCEL) { C.resume_line = -1; ctl_toast(false, "Resume point cleared"); }
+	} else if (k == K_CANCEL) {
+		/* stopped: Cancel first goes to the line Start begins from (the resume point, else line 1);
+		 * on that line it clears the resume point, as it always did (owner 2026-12-09: no quick
+		 * way back to where the run stopped). On hold and at a tool change: clears, as before */
+		int at = run_start_line();
+		if (!ctl_busy() && C.m != M_TOOL && U.prog_line != at) { U.prog_line = at; ctl_toast(false, "Line %d: Start begins here", at + 1); }
+		else if (C.resume_line >= 0 || ctl_busy() || C.m == M_TOOL) { C.resume_line = -1; ctl_toast(false, "Resume point cleared"); }
+	}
 }
