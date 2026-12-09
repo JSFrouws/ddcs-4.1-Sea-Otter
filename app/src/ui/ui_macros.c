@@ -46,11 +46,12 @@ void macros_render(fb_t *fb)
 
 void macros_sk(sk_t sk[7])
 {
-	sk[0] = (sk_t){ "Arm", "→ Run page" };
+	bool none = U.macro < 0 || U.macro >= nlist;          /* nothing under the cursor */
+	sk[0] = (sk_t){ "Arm", "→ Run page", 0, none ? SK_OFF : ui_sk_macro() };
 	static char k2[24];
 	int ks = U.macro >= 0 && U.macro < nlist ? macro_key_of(list[U.macro].name) : -1;
 	if (ks >= 0) snprintf(k2, sizeof k2, "on F5 + %s", macro_key_name(ks)); else snprintf(k2, sizeof k2, "none");
-	sk[1] = (sk_t){ "Key", k2, ks >= 0 ? COL_CYAN : 0 };
+	sk[1] = (sk_t){ "Key", k2, ks >= 0 ? COL_CYAN : 0, none ? SK_OFF : 0 };
 	sk[3] = (sk_t){ "Rescan", "folders" };
 }
 

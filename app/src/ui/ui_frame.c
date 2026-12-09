@@ -131,8 +131,8 @@ static void banner(fb_t *fb)
 	gfx_text_fit(fb, &font_16, 12, BODY_Y + 5, CONTENT_W - 24, tc, b);
 }
 
-#define SK_OFF_TXT RGB(0x85, 0x92, 0xa5)                   /* SK_OFF: the label, white and the key's blue half and half */
-#define SK_OFF_SUB RGB(0x5c, 0x6d, 0x88)                   /* ... its F number and second line, a step dimmer */
+#define SK_OFF_TXT RGB(0x76, 0x84, 0x9a)                   /* SK_OFF: the label, a little under half-way from the key's blue to white */
+#define SK_OFF_SUB RGB(0x52, 0x64, 0x80)                   /* ... its F number and second line, a step dimmer */
 static void softkeys(fb_t *fb, const sk_t sk[7])
 {
 	int y = SCR_H - SK_H, w = SCR_W / 8;
@@ -209,10 +209,9 @@ static void side_strip(fb_t *fb)
 	 * local-86: "9 button hints for 6 buttons ... just remove the original") */
 	if (U.screen == SCR_CUSTOM && custom_own_keys()) return;
 	char tab[64], tsub[32], s1[64], s2[96];
-	int n = ui_npanes(U.screen), p = ui_pane();
-	int nx = (p + 1) % (n > 0 ? n : 1);
-	if (U.screen == SCR_RUN && nx == 2 && !run_jog_allowed()) nx = 0;   /* Tab skips the jog pane while a program runs */
-	if (n > 1) { snprintf(tab, sizeof tab, "→ %s", ui_pane_name(U.screen, nx)); snprintf(tsub, sizeof tsub, "pane %d/%d", p + 1, n); }
+	/* the panes Tab reaches now: 1/2 and 2/2 while a program runs, the jog pane is skipped then */
+	int n = ui_pane_count(), p = ui_pane();
+	if (n > 1) { snprintf(tab, sizeof tab, "→ %s", ui_pane_name(U.screen, ui_pane_step(1))); snprintf(tsub, sizeof tsub, "pane %d/%d", ui_pane_pos() + 1, n); }
 	else { snprintf(tab, sizeof tab, "—"); snprintf(tsub, sizeof tsub, "one pane"); }
 	if (U.ed.on) { snprintf(s1, sizeof s1, "ALT"); snprintf(s2, sizeof s2, "ZERO = clear"); }
 	else if (U.screen == SCR_JOG && p == 0) {

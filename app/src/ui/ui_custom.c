@@ -310,9 +310,11 @@ void custom_sk(sk_t sk[7])
 		sk[5] = (sk_t){ NULL, NULL };
 		return;
 	}
-	sk[0] = (sk_t){ "Run", "arm on Run" };
+	ensure();
+	rebuild();
+	sk[0] = (sk_t){ "Run", "arm on Run", 0, !path_ok ? SK_OFF : ui_sk_macro() };
 	sk[1] = (sk_t){ "Edit", "step" };
-	sk[2] = (sk_t){ "Delete", "step" };
+	sk[2] = (sk_t){ "Delete", "step", 0, sel < CM_FIXED ? SK_OFF : 0 };   /* steps 1-3 stay */
 	sk[3] = (sk_t){ "Tool comp", COMP[P.comp], 0, P.comp != 0 };
 	sk[4] = (sk_t){ "Clear", clear_ask ? "again = all" : "steps 4 on", clear_ask ? COL_AMBER : 0 };
 	sk[5] = (sk_t){ "Save .nc", "to Local" };

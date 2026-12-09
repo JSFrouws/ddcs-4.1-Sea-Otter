@@ -45,13 +45,24 @@ Remote access with a password: [ssh-setup.md](ssh-setup.md).
   Page R**: it opens the **screen menu** (below). With **Shift** lit the keys show their second functions; a key turns amber
   only when Shift changes it (a key that stays the same, such as Pause while something moves,
   keeps its colour), and the Shift button on the right turns orange.
-- **A greyed-out key** does nothing in the state the machine is in (Start while a program
-  runs, Pause while nothing moves, Shift + F5 *Goto line* while a program runs or is paused).
-  It stays readable, and pressing it says why.
+- **A greyed-out key** does nothing in the state the machine is in. It stays readable, and
+  pressing it says why. The rule is the same on every screen: a key is greyed out exactly
+  where its press would be refused. Examples: Start while a program runs, with no program
+  loaded or with the drives off; Pause while nothing moves; **F5 TryCut** while a program
+  runs, is paused, waits at a tool change or a remote start counts down; Shift + F5 *Goto
+  line* while a program runs or is paused; Home, Goto 0 and Spindle on the Jog screen with
+  the drives off; the table keys on Work offsets while something moves; Load on Files at a
+  tool change; Reset while the E-stop is pressed; an axis without a home switch in the Home
+  menu; the F1-F5 keys in the probe list, where only F6 does something. A menu whose every
+  entry would be refused (Home with the drives off, the WCS menu while a program runs) does
+  not open: its key is greyed out and says why.
 - **An orange key** (soft key or side button) means its mode or menu is active, for
   example Zero axis or Probe·Macro on the Run page, the screen menu on Page R, or Shift.
   Machine states such as the spindle or an output keep their on/off line instead.
-- **Right strip**: what **Tab**, **Shift** and **Mode** do right now.
+- **Right strip**: what **Tab**, **Shift** and **Mode** do right now. Under Tab it says which
+  pane has the focus, counting the panes Tab reaches at that moment: *pane 1/3* on the Run
+  screen while nothing runs, *pane 1/2* and *2/2* while a program runs or is paused (the jog
+  pane is skipped then).
 - **Toasts** (white box near the bottom): the result of what you just did, or why a key
   was refused. Nothing is refused silently.
 
@@ -229,6 +240,10 @@ neither stops a jog nor reads as "already touching" at the next probing move.
 
 **F1 Start**. A program started over the network counts down on the panel first
 (default 5 s); **Reset cancels**.
+
+F5 only changes while the machine is idle: while a program runs, is paused or waits at a
+tool change, during homing, a Goto move or probing, and during the countdown of a remote
+start the key is greyed out and a press says why.
 
 ### 3.5 During the run
 - **Overrides**: pendant switch OFF + hold the dead-man + turn the wheel:

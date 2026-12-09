@@ -88,8 +88,10 @@ void files_render(fb_t *fb)
 
 void files_sk(sk_t sk[7])
 {
-	sk[0] = (sk_t){ "Load", "to Run" };
-	sk[1] = (sk_t){ "Simulate", "load + sim" };
+	/* a folder opens in every state; a file loads where can() lets it (not at a tool change) */
+	uint8_t off = !U.nfiles ? SK_OFF : U.fdir[U.files_idx] ? 0 : ui_sk_can(C_LOAD, NULL);
+	sk[0] = (sk_t){ "Load", "to Run", 0, off };
+	sk[1] = (sk_t){ "Simulate", "load + sim", 0, off };
 	sk[2] = (sk_t){ "Source", UI_SRC_NAMES[U.src] };
 	sk[3] = (sk_t){ "Rescan", "" };
 	sk[4] = (sk_t){ "All files", U.files_all ? "all types" : "G-code only", 0, U.files_all };

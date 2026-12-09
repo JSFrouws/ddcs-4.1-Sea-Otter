@@ -124,6 +124,20 @@ void run_rewind_press(void);  /* Reset when stopped, or on a paused program: ask
 bool run_reset_locked(void);  /* a program is running: the panel's Reset does nothing, Pause comes first */
 bool run_reset_rewinds(void); /* a program is paused: Reset asks "back to line 1?" instead of stopping */
 sk_t ui_spindle_sk(void);     /* the Spindle soft key: greyed out where the key is refused */
+sk_t ui_coolant_sk(void);     /* the Coolant soft key, the same way */
+/* a soft key's .on for a key that sends this command: SK_OFF where can() refuses the press,
+ * so the greyed-out keys and the refusals cannot drift apart */
+uint8_t ui_sk_can(cmd_t c, const arg_t *a);
+uint8_t ui_sk_macro(void);    /* ... for a key that arms or runs a macro (the state only) */
+const char *ui_wcs_why(void); /* why the active work offset cannot change now, or NULL */
+const char *run_arm_why(void); /* why Run / TryCut / Simulate cannot change now, or NULL */
+void ui_home_menu(void);      /* open the Home menu, or say why homing is refused */
+void ui_wcs_menu(void);       /* open the WCS menu, or say why the WCS stays */
+/* the panes Tab reaches right now (Run's jog pane is not one while a program runs) */
+bool ui_pane_open(scr_t s, int i);
+int ui_pane_count(void);      /* how many of them */
+int ui_pane_pos(void);        /* the focused pane's place among them, from 0 */
+int ui_pane_step(int d);      /* the pane Tab (d = 1) or Shift+Tab (d = -1) goes to */
 void run_probe_poll(void);   /* a directional probe done: ask the value of the touch point */
 bool ui_edit_modal(void);                           /* an edit dialog is up: the pendant never jogs */
 int ui_pend_axis(void);

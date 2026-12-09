@@ -585,6 +585,14 @@ void test_ui(void)
 			CHECK(!strcmp(ui_sk_shown[0].label, "Start") && ui_sk_shown[0].on != SK_OFF);
 			CHECK(!strcmp(ui_sk_shown[1].label, "Pause") && ui_sk_shown[1].on == SK_OFF);
 			ui_key(K_F2); CHECK(C.m == M_IDLE && strstr(C.msg, "Nothing to pause"));
+			/* idle: the arm key can be pressed, and Tab reaches all three panes */
+			CHECK(!strcmp(ui_sk_shown[4].label, "TryCut") && ui_sk_shown[4].on != SK_OFF);
+			CHECK(ui_pane_count() == 3 && ui_pane_pos() == 0 && ui_pane_step(1) == 1 && ui_pane_step(-1) == 2);
+			/* a remote start counting down: the arming stays what was asked for */
+			C.countdown = 3; ui_render(&fb);
+			CHECK(ui_sk_shown[4].on == SK_OFF);
+			ui_key(K_F5); CHECK(C.armed == ARM_TRYCUT && strstr(C.msg, "counting down"));
+			C.countdown = 0;
 			/* Shift colours a key only when it changes it; a Shift key that would be refused is
 			 * greyed out. Idle, a program loaded: every Run key has a second function */
 			C.msg[0] = 0; ui_render(&fb); snap("14a_run_idle");
@@ -604,6 +612,27 @@ void test_ui(void)
 			CHECK(!strcmp(ui_sk_shown[0].label, "Start") && ui_sk_shown[0].on == SK_OFF);
 			CHECK(!strcmp(ui_sk_shown[1].label, "Pause") && ui_sk_shown[1].on != SK_OFF);
 			ui_key(K_F1); CHECK(C.m == M_RUN && strstr(C.msg, "Already running"));
+			/* running: the arm key is refused, so it is greyed out; Tab reaches two panes, and the
+			 * TAB label counts those (1/2, 2/2), not the jog pane it skips */
+			CHECK(!strcmp(ui_sk_shown[4].label, "TryCut") && ui_sk_shown[4].on == SK_OFF);
+			ui_key(K_F5); CHECK(C.armed == ARM_TRYCUT && strstr(C.msg, "Arming can only change while idle"));
+			CHECK(ui_pane_count() == 2 && ui_pane_pos() == 0 && ui_pane_step(1) == 1 && ui_pane_step(-1) == 1);
+			U.pane[SCR_RUN] = 1;
+			CHECK(ui_pane_count() == 2 && ui_pane_pos() == 1 && ui_pane_step(1) == 0);
+			U.pane[SCR_RUN] = 0;
+			/* the other pages while it runs: the table keys are refused ("In job", "Clear"), a
+			 * file does not load, the WCS menu does not open - all greyed out, all still say why */
+			U.screen = SCR_WORK; U.pane[SCR_WORK] = 0; ui_render(&fb); snap("16a_work_running");
+			CHECK(!strcmp(ui_sk_shown[3].label, "In job") && ui_sk_shown[3].on == SK_OFF);
+			CHECK(!strcmp(ui_sk_shown[4].label, "Clear") && ui_sk_shown[4].on == SK_OFF);
+			CHECK(!strcmp(ui_sk_shown[5].label, "Probe") && ui_sk_shown[5].on != SK_OFF);
+			C.msg[0] = 0; ui_key(K_F5); CHECK(strstr(C.msg, "Program running"));
+			U.shift = true; ui_render(&fb);
+			CHECK(!strcmp(ui_sk_shown[3].label, "Job") && ui_sk_shown[3].on == SK_OFF);
+			U.shift = false;
+			U.screen = SCR_RUN; U.pane[SCR_RUN] = 0;
+			C.msg[0] = 0; ui_key(K_SEL); CHECK(!U.wcssel && strstr(C.msg, "Change the WCS when idle"));
+			C.msg[0] = 0; ui_render(&fb);
 			/* running, with Shift: Start, Pause and Reset stay what they are (not orange), View
 			 * changes, Goto line is greyed out and still says why */
 			C.msg[0] = 0; ui_render(&fb); snap("14c_run_running");
@@ -643,6 +672,10 @@ void test_ui(void)
 			snap("13e_pause_while_browsing");
 			CHECK(!strcmp(ui_sk_shown[0].label, "Start") && ui_sk_shown[0].on != SK_OFF);   /* on hold: both lit */
 			CHECK(!strcmp(ui_sk_shown[1].label, "Stop") && ui_sk_shown[1].on != SK_OFF);
+			/* on hold the arm key is refused too (owner, on the machine), and the Program pane is
+			 * pane 2 of 2 */
+			CHECK(!strcmp(ui_sk_shown[4].label, "TryCut") && ui_sk_shown[4].on == SK_OFF);
+			CHECK(ui_pane_count() == 2 && ui_pane_pos() == 1 && ui_pane_step(1) == 0);
 			/* on hold, with Shift: Start, Stop and Reset are the same keys; Goto line greyed out */
 			C.msg[0] = 0; ui_render(&fb); snap("14e_run_hold");
 			U.shift = true; ui_render(&fb); snap("14f_run_hold_shift");
@@ -821,6 +854,79 @@ void test_ui(void)
 			CHECK(U.prog_line == 0 && C.resume_line == -1 && !C.msg[0]);
 			C.resume_line = -1; C.work_done = -1;
 			U.pane[SCR_RUN] = 0; U.rjmode = 0;
+			/* Greyed-out keys follow can(): what a press would be refused for is drawn greyed out,
+			 * on every page. Stopped and idle first: nothing on Run or Jog is */
+			fx_until_idle(5000);
+			ui_render(&fb);
+			CHECK(ui_sk_shown[0].on != SK_OFF && ui_sk_shown[4].on != SK_OFF && ui_pane_count() == 3);
+			U.screen = SCR_JOG; U.pane[SCR_JOG] = 0; ui_render(&fb);
+			CHECK(!strcmp(ui_sk_shown[0].label, "Home") && ui_sk_shown[0].on != SK_OFF);
+			CHECK(!strcmp(ui_sk_shown[1].label, "Goto 0") && (ui_sk_shown[1].on == SK_OFF) == !!can(C_GOTOZERO, NULL, SRC_PANEL));
+			CHECK(ui_sk_shown[2].on != SK_OFF && ui_sk_shown[4].on != SK_OFF && ui_sk_shown[5].on != SK_OFF);
+			ui_key(K_F1); CHECK(U.homesel);                     /* the Home menu: an axis without a switch is greyed out */
+			ui_render(&fb);
+			for (int a = 0; a < NAXES; a++) {
+				arg_t h = { .kind = 1, .axis = a };
+				CHECK((ui_sk_shown[1 + a].on == SK_OFF) == (!SET.ax[a].enabled || !!can(C_HOME, &h, SRC_PANEL)));
+			}
+			CHECK(ui_sk_shown[0].on != SK_OFF && ui_sk_shown[5].on == SK_OFF);
+			ui_key(K_CANCEL); CHECK(!U.homesel);
+			/* drives off: Home, Goto 0 and the spindle are refused; F3 Reset switches them on */
+			CHECK(act(C_DRIVES_OFF, NULL, SRC_PANEL) && C.m == M_OFF);
+			C.msg[0] = 0; ui_render(&fb); snap("16b_jog_drives_off");
+			CHECK(ui_sk_shown[0].on == SK_OFF && ui_sk_shown[1].on == SK_OFF && ui_sk_shown[5].on == SK_OFF);
+			CHECK(!strcmp(ui_sk_shown[2].label, "Reset") && ui_sk_shown[2].on != SK_OFF);   /* F3: drives on */
+			CHECK(ui_sk_shown[3].on != SK_OFF && ui_sk_shown[4].on != SK_OFF);   /* Step and WCS still work */
+			ui_key(K_F1); CHECK(!U.homesel && strstr(C.msg, "Drives are off"));
+			U.shift = true; ui_render(&fb);
+			CHECK(!strcmp(ui_sk_shown[1].label, "Safe Z") && ui_sk_shown[1].on == SK_OFF);
+			U.shift = false;
+			U.screen = SCR_RUN; U.pane[SCR_RUN] = 0; C.msg[0] = 0; ui_render(&fb); snap("16c_run_drives_off");
+			CHECK(!strcmp(ui_sk_shown[0].label, "Start") && ui_sk_shown[0].on == SK_OFF);
+			CHECK(!strcmp(ui_sk_shown[4].label, "TryCut") && ui_sk_shown[4].on != SK_OFF);   /* arming is free */
+			CHECK(ui_sk_shown[5].on == SK_OFF);
+			ui_key(K_F1); CHECK(C.m == M_OFF && strstr(C.msg, "Drives are off"));
+			/* the jog pane there: the modes whose every key is refused do not open */
+			U.pane[SCR_RUN] = 2; U.rjmode = 0; ui_render(&fb);
+			CHECK(!strcmp(ui_sk_shown[3].label, "Zero axis") && ui_sk_shown[3].on == SK_OFF);
+			CHECK(!strcmp(ui_sk_shown[4].label, "Probe·Macro") && ui_sk_shown[4].on == SK_OFF);
+			CHECK(!strcmp(ui_sk_shown[5].label, "Outputs") && ui_sk_shown[5].on != SK_OFF);
+			C.msg[0] = 0; ui_key(K_F4); CHECK(U.rjmode == 0 && strstr(C.msg, "Drives are off"));
+			C.msg[0] = 0; ui_key(K_F5); CHECK(U.rjmode == 0 && strstr(C.msg, "Drives are off"));
+			U.pane[SCR_RUN] = 0;
+			U.screen = SCR_MACROS; ui_render(&fb);
+			CHECK(!strcmp(ui_sk_shown[0].label, "Arm") && ui_sk_shown[0].on == SK_OFF);
+			U.screen = SCR_RUN;
+			ui_key(K_F3); CHECK(C.m == M_IDLE);                 /* Reset: drives on */
+			U.pane[SCR_RUN] = 2; U.rjmode = 0; ui_render(&fb);
+			CHECK(ui_sk_shown[3].on != SK_OFF && ui_sk_shown[4].on != SK_OFF);
+			ui_key(K_F4); CHECK(U.rjmode == 1);
+			ui_key(K_F4); CHECK(U.rjmode == 0);
+			U.pane[SCR_RUN] = 0;
+			/* E-stop: Reset only says "release it", so it is greyed out as well */
+			SIM.ext_estop = true; fx_run(30); ui_render(&fb);
+			CHECK(C.m == M_ESTOP && !strcmp(ui_sk_shown[2].label, "Reset") && ui_sk_shown[2].on == SK_OFF && ui_sk_shown[0].on == SK_OFF);
+			SIM.ext_estop = false; fx_run(30);
+			CHECK(C.m == M_IDLE);
+			/* no program: Start is refused; with Shift too ("from line"), and so is Goto line */
+			C.prog.loaded = false; C.msg[0] = 0; ui_render(&fb); snap("16d_run_no_program");
+			CHECK(!strcmp(ui_sk_shown[0].label, "Start") && ui_sk_shown[0].on == SK_OFF);
+			ui_key(K_F1); CHECK(C.m == M_IDLE && strstr(C.msg, "No program loaded"));
+			U.shift = true; ui_render(&fb);
+			CHECK(ui_sk_shown[0].on == SK_OFF && ui_sk_shown[4].on == SK_OFF && ui_sk_shown[1].on != SK_OFF);
+			U.shift = false;
+			C.prog.loaded = true;
+			/* keys that do nothing where the cursor is: F1-F5 in the probe list, Edit in the
+			 * list of setting categories */
+			U.screen = SCR_WORK; U.pane[SCR_WORK] = 1; ui_render(&fb);
+			for (int i = 0; i < 5; i++) CHECK(ui_sk_shown[i].on == SK_OFF);
+			U.pane[SCR_WORK] = 0; ui_render(&fb);
+			CHECK(ui_sk_shown[0].on != SK_OFF && ui_sk_shown[1].on != SK_OFF && ui_sk_shown[4].on != SK_OFF);
+			int sp0 = U.pane[SCR_SETTINGS];
+			U.screen = SCR_SETTINGS; U.pane[SCR_SETTINGS] = 0; ui_render(&fb);
+			CHECK(!strcmp(ui_sk_shown[2].label, "Edit") && ui_sk_shown[2].on == SK_OFF && ui_sk_shown[0].on != SK_OFF);
+			U.pane[SCR_SETTINGS] = sp0;
+			U.screen = SCR_RUN; U.pane[SCR_RUN] = 0; C.msg[0] = 0;
 		}
 		SET.remote_start = rs0;
 		C.armed = armed0; U.view.iso = iso0; U.view.saver = sav0;

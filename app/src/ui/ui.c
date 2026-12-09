@@ -37,6 +37,28 @@ pkey_t key_by_name(const char *s)
 int ui_npanes(scr_t s) { return PANES[s][2] ? 3 : PANES[s][1] ? 2 : 1; }
 const char *ui_pane_name(scr_t s, int i) { return PANES[s][i % ui_npanes(s)]; }
 int ui_pane(void) { return U.pane[U.screen] % ui_npanes(U.screen); }
+bool ui_pane_open(scr_t s, int i) { return !(s == SCR_RUN && i == 2 && !run_jog_allowed()); }
+int ui_pane_count(void)
+{
+	int n = ui_npanes(U.screen), c = 0;
+	for (int i = 0; i < n; i++) c += ui_pane_open(U.screen, i);
+	return c;
+}
+int ui_pane_pos(void)
+{
+	int p = ui_pane(), c = 0;
+	for (int i = 0; i < p; i++) c += ui_pane_open(U.screen, i);
+	return c;
+}
+int ui_pane_step(int d)
+{
+	int n = ui_npanes(U.screen), p = ui_pane();
+	for (int i = 0; i < n; i++) {
+		p = (p + (d < 0 ? n - 1 : 1)) % n;
+		if (ui_pane_open(U.screen, p)) break;
+	}
+	return p;
+}
 
 void fmt_pos(char *b, size_t n, double v)
 {
@@ -158,6 +180,44 @@ sk_t ui_spindle_sk(void)
 	return (sk_t){ "Spindle", C.spindle ? "on" : "off", 0, can(C_SPINDLE, NULL, SRC_PANEL) ? SK_OFF : 0 };
 }
 
+sk_t ui_coolant_sk(void)
+{
+	return (sk_t){ "Coolant", C.coolant & 1 ? "on" : "off", 0, !SET.out_flood || can(C_COOLANT, NULL, SRC_PANEL) ? SK_OFF : 0 };
+}
+
+/* Greyed out where can() refuses the press (owner 2026-12-09: "buttons that are disabled").
+ * Not for the moment a jog is still moving ("Wait for the jog to finish"): the keys would
+ * flicker with every jog step */
+uint8_t ui_sk_can(cmd_t c, const arg_t *a)
+{
+	return can(c, a, SRC_PANEL) && (motion_idle(&C.mo) || ctl_busy()) ? SK_OFF : 0;
+}
+
+/* a macro key: what the state says. Not the macro file itself (can() reads the macro folders
+ * for that, too slow for every frame): "home first" still comes at the press */
+uint8_t ui_sk_macro(void)
+{
+	static const arg_t any = { .text = "" };
+	return ui_sk_can(C_MACRO, &any);
+}
+
+const char *ui_wcs_why(void) { return ctl_busy() || C.m == M_TOOL ? "Change the WCS when idle" : NULL; }
+
+/* the menus whose every entry would be refused do not open: the key says why instead */
+void ui_home_menu(void)
+{
+	const char *w = can(C_HOME, NULL, SRC_PANEL);
+	if (w) { ctl_toast(true, "%s", w); return; }
+	U.homesel = true; U.homesel_t = now_ms();
+}
+
+void ui_wcs_menu(void)
+{
+	const char *w = ui_wcs_why();
+	if (w) { ctl_toast(true, "%s", w); return; }
+	U.wcssel = true; U.wcssel_t = now_ms();
+}
+
 /* MODE swaps Run and Jog; while a program runs it always returns to it, from any screen
  * (user 2026-11-02) */
 static void toggle_mode(void)
@@ -211,7 +271,7 @@ static void key_do(pkey_t k)
 	else if (k == K_F1 && C.m == M_HOLD) act(C_START, NULL, SRC_PANEL);         /* on hold: Start resumes, any screen */
 	else if (ps && k >= K_F1 && k <= K_F6) ui_goto(PAGE_KEYS[k - K_F1]);
 	else if (ws && k >= K_F1 && k <= K_F6) {           /* the WCS menu: F1-F6 = G54-G59 */
-		if (ctl_busy() || C.m == M_TOOL) ctl_toast(true, "Change the WCS when idle");
+		if (ui_wcs_why()) ctl_toast(true, "%s", ui_wcs_why());
 		else if (!ctl_wcs_selectable(k - K_F1)) ctl_toast(true, "G%d is not in the job or the G-code", 54 + k - K_F1);   /* user 2026-11-02 */
 		else { WD.active = k - K_F1; workdata_save(C.wd_path); ctl_toast(false, "Active work offset: G%d%s", 54 + WD.active, ctl_wcs_fixed(WD.active) ? " (in the G-code)" : ctl_wcs_in_job(WD.active) ? " (in the job)" : ""); }
 	}
@@ -227,9 +287,7 @@ static void key_do(pkey_t k)
 	else if (k == K_F7) { U.pagesel = true; U.pagesel_t = now_ms(); }
 	else if (k == K_MODE) toggle_mode();
 	else if (k == K_TAB) {
-		int n = ui_npanes(U.screen), p = (U.pane[U.screen] + (sh ? n - 1 : 1)) % n;
-		/* Run's jog pane only while no program runs (user 2026-11-08) */
-		if (U.screen == SCR_RUN && p == 2 && !run_jog_allowed()) p = (p + (sh ? n - 1 : 1)) % n;
+		int p = ui_pane_step(sh ? -1 : 1);                 /* Run's jog pane only while no program runs (user 2026-11-08) */
 		if (U.screen == SCR_RUN) U.run_nav = false;        /* tabbing in while it runs: the listing follows */
 		U.pane[U.screen] = p; U.rjmode = 0;
 	}
@@ -275,18 +333,20 @@ static void soft_keys(sk_t sk[7])
 			bool job = ctl_wcs_in_job(i), sel = ctl_wcs_selectable(i);
 			const char *sub = ctl_wcs_fixed(i) ? "in G-code" : job ? "in job" : sel ? "" : "not in job";
 			sk[i] = (sk_t){ i == WD.active ? act[i] : sel ? nm[i] : "", sub, job ? COL_AMBER : 0 };   /* user 2026-10-26: > active < */
+			if (ui_wcs_why() || (!sel && i != WD.active)) sk[i].on = SK_OFF;   /* the pick is refused */
 		}
 		sk[6] = (sk_t){ "Close", "" };
 	}
 	sk[6] = (sk_t){ "Page R", U.shift ? "last screen" : "screens" };
 	if (U.homesel) {                        /* the Home menu (user 2026-11-02): All, X, Y, Z, A, -, return */
-		sk[0] = (sk_t){ "All", HOME_ORDERS[SET.home_order] };
+		sk[0] = (sk_t){ "All", HOME_ORDERS[SET.home_order], 0, ui_sk_can(C_HOME, NULL) };
 		for (int a = 0; a < NAXES; a++) {
 			static const char *const nm[NAXES] = { "X", "Y", "Z", "A" };
 			bool ok = SET.ax[a].enabled && axis_home_port(a);
-			sk[1 + a] = (sk_t){ nm[a], ok ? "this axis" : "no switch", ok ? 0 : COL_DIM2 };
+			arg_t h = { .kind = 1, .axis = a };
+			sk[1 + a] = (sk_t){ nm[a], ok ? "this axis" : "no switch", ok ? 0 : COL_DIM2, ok ? ui_sk_can(C_HOME, &h) : SK_OFF };
 		}
-		sk[5] = (sk_t){ "-", "" };
+		sk[5] = (sk_t){ "-", "", 0, SK_OFF };
 		sk[6] = (sk_t){ "Return", "no homing" };
 	}
 	if (hmsg_pending()) sk[6] = (sk_t){ U.shift ? "Message" : "Page R", U.shift ? "acknowledge" : "Shift = msg OK", COL_AMBER };
@@ -302,13 +362,13 @@ static void soft_keys(sk_t sk[7])
 		else if (run_reset_rewinds()) sk[2] = (sk_t){ "Reset", run_rewind_asking() ? "again = line 1" : "to line 1 (asks)" };
 		else sk[2] = (sk_t){ "Reset", "stop" };
 		if (U.screen != SCR_RUN && !U.pagesel) sk[0] = (sk_t){ NULL, NULL };
-		if (C.m == M_HOLD) sk[0] = (sk_t){ "Start", "resume" };
+		if (C.m == M_HOLD) sk[0] = (sk_t){ "Start", "resume", 0, ui_sk_can(C_START, NULL) };
 		/* Start and Pause show which one can be pressed (owner 2026-12-09): while it moves Start
 		 * is greyed out; the Run page greys Pause out while nothing does (run_sk) */
 		else if (U.screen == SCR_RUN && !U.pagesel && !U.wcssel && !U.homesel) sk[0].on = SK_OFF;
 	}
 	if (C.m == M_OFF) sk[2] = (sk_t){ "Reset", "drives ON" };
-	if (C.m == M_ESTOP) sk[2] = (sk_t){ "Reset", "release E-stop" };
+	if (C.m == M_ESTOP) sk[2] = (sk_t){ "Reset", "release E-stop", 0, SK_OFF };   /* the press only says so */
 }
 
 void ui_render(fb_t *fb)

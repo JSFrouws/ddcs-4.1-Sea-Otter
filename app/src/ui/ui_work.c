@@ -82,13 +82,21 @@ void work_render(fb_t *fb)
 
 void work_sk(sk_t sk[7])
 {
-	if (U.shift) { sk[3] = (sk_t){ "Job", "none (all off)" }; return; }
-	sk[0] = (sk_t){ "Activate", "this WCS" };
-	sk[1] = (sk_t){ "From pos", "cell = here" };
-	sk[2] = (sk_t){ "Edit", "cell" };
-	sk[3] = (sk_t){ "In job", "toggle" };
-	sk[4] = (sk_t){ "Clear", "row" };
+	/* in the probe list F1-F5 do nothing; in the table they are refused where the table is locked */
+	bool list = ui_pane() == 1;
+	uint8_t e = list ? SK_OFF : ui_sk_can(C_EDIT_TABLE, NULL);
+	if (U.shift) { sk[3] = (sk_t){ "Job", "none (all off)", 0, list || ctl_busy() || C.m == M_TOOL ? SK_OFF : 0 }; return; }
+	const wcs_t *r = &WD.wcs[U.wcs_row];
+	sk[0] = (sk_t){ "Activate", "this WCS", 0, e };
+	sk[1] = (sk_t){ "From pos", "cell = here", 0, e };
+	sk[2] = (sk_t){ "Edit", "cell", 0, e };
+	sk[3] = (sk_t){ "In job", "toggle", 0, e || ctl_wcs_fixed(U.wcs_row) || (!r->job && C.prog.multi_wcs) ? SK_OFF : 0 };
+	sk[4] = (sk_t){ "Clear", "row", 0, e };
 	sk[5] = (sk_t){ "Probe", "routine" };
+	if (list) {                                          /* F6 arms the routine under the cursor */
+		static const arg_t setter = { .kind = 1 };
+		sk[5].on = nprobes >= 0 && U.probe >= nprobes ? ui_sk_can(C_PROBE, &setter) : !SET.probe_port ? SK_OFF : ui_sk_macro();
+	}
 }
 
 static void set_cell(double v, int ctx) { WD.wcs[ctx / 10].off[ctx % 10] = v; workdata_save(C.wd_path); }
@@ -175,8 +183,8 @@ void tools_sk(sk_t sk[7])
 {
 	static char s[16];
 	snprintf(s, sizeof s, "T%d", U.tool_row + 1);
-	sk[0] = (sk_t){ "Load tool", s };
-	sk[1] = (sk_t){ "Edit", "cell" };
+	sk[0] = (sk_t){ "Load tool", s, 0, ui_sk_can(C_EDIT_TABLE, NULL) };
+	sk[1] = (sk_t){ "Edit", "cell", 0, ui_sk_can(C_EDIT_TABLE, NULL) };
 	sk[2] = (sk_t){ "Edge Ø", "= this Ø" };
 }
 

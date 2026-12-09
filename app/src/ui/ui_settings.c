@@ -189,8 +189,17 @@ void set_render(fb_t *fb)
 void set_sk(sk_t sk[7])
 {
 	sk[0] = (sk_t){ "Save", "" };
-	sk[1] = (sk_t){ "Defaults", "machine" };
-	sk[2] = (sk_t){ "Edit", inl.on ? "accept" : "value", 0, inl.on };
+	/* Edit: nothing to edit in the category list, on a value that is not used, or on a machine
+	 * setting while the machine is not idle */
+	uint8_t ed = 0;
+	if (ui_pane() == 0) ed = SK_OFF;
+	else {
+		const setting_desc_t *it[64];
+		int n = group_items(it, 64);
+		if (U.item >= 0 && U.item < n && (inapplicable(it[U.item]) || (it[U.item]->machine && can(C_EDIT_SETTING, NULL, SRC_PANEL)))) ed = SK_OFF;
+	}
+	sk[1] = (sk_t){ "Defaults", "machine", 0, ctl_busy() ? SK_OFF : 0 };
+	sk[2] = (sk_t){ "Edit", inl.on ? "accept" : "value", 0, inl.on ? 1 : ed };
 	sk[3] = (sk_t){ "Export", "to USB" };
 	sk[4] = (sk_t){ "Hint", show_hint ? "hide" : "show", 0, show_hint };
 	sk[5] = (sk_t){ "I/O", "live overview" };

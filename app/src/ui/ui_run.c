@@ -285,6 +285,22 @@ void run_goto_list(fb_t *fb)
 bool run_jog_allowed(void) { return !ctl_busy() && C.m != M_TOOL; }
 bool run_jog_pane(void) { return U.screen == SCR_RUN && ui_pane() == 2; }
 
+/* Run / TryCut / Simulate is chosen before the start, never under a program or a countdown */
+const char *run_arm_why(void)
+{
+	if (ctl_busy() || C.m == M_TOOL) return "Arming can only change while idle";
+	if (C.countdown) return "Remote start is counting down - Reset cancels it";
+	return NULL;
+}
+
+/* a key that only opens a mode of the jog pane: why every key in that mode would be refused */
+static const char *mode_why(cmd_t c)
+{
+	static const arg_t any = { .text = "" };
+	const char *w = can(c, &any, SRC_PANEL);
+	return w && motion_idle(&C.mo) ? w : NULL;
+}
+
 /* the outputs a key can switch: OUT1..3 without the spindle's (that is F6) */
 enum { OR_FREE, OR_FLOOD, OR_AUX, OR_ENABLE };
 static int out_keys(int pin[3], int role[3])
@@ -375,6 +391,9 @@ static bool jog_pane_key(pkey_t k)
 	int mode = U.rjmode;
 	/* F5 mode: F1-F4 and F6 are the macro keys (F5 again closes it) */
 	if (mode == 2 && ((k >= K_F1 && k <= K_F4) || k == K_F6)) { key_macro(k == K_F6 ? 4 : k - K_F1); return true; }
+	const char *w;
+	if (k == K_F4 && mode == 0 && (w = mode_why(C_TOUCHOFF))) { ctl_toast(true, "%s", w); return true; }
+	if (k == K_F5 && mode < 2 && (w = mode_why(C_MACRO))) { ctl_toast(true, "%s", w); return true; }
 	if (k == K_F4 && mode != 3) { U.rjmode = mode == 1 ? 0 : 1; C.touch_axis = -1; return true; }
 	if (k == K_F5) { U.rjmode = mode == 2 || mode == 3 ? 0 : 2; return true; }
 	if (k == K_F6 && mode != 3) { U.rjmode = 3; return true; }
@@ -407,7 +426,7 @@ static void jog_pane_sk(sk_t sk[7])
 		for (int s = 0; s < MACRO_KEYS; s++) {
 			int i = s == 4 ? 5 : s;
 			snprintf(sub[s], sizeof sub[s], "%s", macro_keys[s][0] ? "macro" : "Macros: F2");
-			sk[i] = (sk_t){ macro_keys[s][0] ? macro_keys[s] : "—", sub[s], macro_keys[s][0] ? 0 : COL_DIM2 };
+			sk[i] = (sk_t){ macro_keys[s][0] ? macro_keys[s] : "—", sub[s], macro_keys[s][0] ? 0 : COL_DIM2, macro_keys[s][0] ? ui_sk_macro() : SK_OFF };
 		}
 		sk[4] = (sk_t){ "Probe·Macro", "F5 = done", 0, 1 };
 		return;
@@ -415,11 +434,12 @@ static void jog_pane_sk(sk_t sk[7])
 		static const char *const RN[] = { "", "Coolant", "Aux M10", "Drives" };
 		static char lab[3][12];
 		int pin[3], role[3], n = out_keys(pin, role);
-		for (int i = 0; i < 4; i++) sk[i] = (sk_t){ "—", "" };
+		for (int i = 0; i < 4; i++) sk[i] = (sk_t){ "—", "", 0, SK_OFF };
 		for (int i = 0; i < n; i++) {
 			if (role[i] == OR_FREE) snprintf(lab[i], sizeof lab[i], "OUT%d", pin[i]); else snprintf(lab[i], sizeof lab[i], "%s", RN[role[i]]);
 			bool on = out_on(pin[i], role[i]);
-			sk[i] = (sk_t){ lab[i], role[i] == OR_ENABLE ? "drive enable" : on ? "on" : "off", role[i] == OR_ENABLE ? COL_DIM2 : on ? COL_GREEN : 0 };
+			sk[i] = (sk_t){ lab[i], role[i] == OR_ENABLE ? "drive enable" : on ? "on" : "off", role[i] == OR_ENABLE ? COL_DIM2 : on ? COL_GREEN : 0,
+				role[i] == OR_ENABLE ? SK_OFF : role[i] == OR_FLOOD ? ui_sk_can(C_COOLANT, NULL) : 0 };   /* the enable is F3 Drives on the Jog page */
 		}
 		sk[4] = (sk_t){ "Outputs", "F5 = done", 0, 1 };
 		sk[5] = ui_spindle_sk();
@@ -427,8 +447,8 @@ static void jog_pane_sk(sk_t sk[7])
 		return;
 	}
 	default:
-		sk[3] = (sk_t){ "Zero axis", U.rjmode == 1 ? "F4 = done" : "then a direction", 0, U.rjmode == 1 };
-		sk[4] = (sk_t){ "Probe·Macro", "then a key" };
+		sk[3] = (sk_t){ "Zero axis", U.rjmode == 1 ? "F4 = done" : "then a direction", 0, U.rjmode == 1 ? 1 : mode_why(C_TOUCHOFF) ? SK_OFF : 0 };
+		sk[4] = (sk_t){ "Probe·Macro", "then a key", 0, mode_why(C_MACRO) ? SK_OFF : 0 };
 		sk[5] = (sk_t){ "Outputs", "F1-F3, spindle" };
 	}
 }
@@ -438,13 +458,13 @@ void run_sk(sk_t sk[7])
 	if (U.shift) {                                       /* ALT: the second functions (amber) */
 		static char a1[24];
 		snprintf(a1, sizeof a1, "from line %d", U.prog_line + 1);
-		sk[0] = (sk_t){ "Start", a1 };
-		sk[1] = (sk_t){ "WCS", "pick G54-G59" };
+		sk[0] = (sk_t){ "Start", a1, 0, ui_sk_can(C_START, NULL) };
+		sk[1] = (sk_t){ "WCS", "pick G54-G59", 0, ui_wcs_why() ? SK_OFF : 0 };
 		sk[2] = (sk_t){ "Rewind", rewind_asking() ? "again = line 1" : "to line 1 (asks)" };
 		sk[3] = (sk_t){ "View", "fit / reset" };
 		/* greyed out where the press is refused (it still says why) */
 		sk[4] = (sk_t){ "Goto line", "sections", 0, !C.prog.loaded || ctl_busy() || C.m == M_TOOL ? SK_OFF : 0 };
-		sk[5] = (sk_t){ "Coolant", C.coolant & 1 ? "on" : "off", 0, !SET.out_flood || can(C_COOLANT, NULL, SRC_PANEL) ? SK_OFF : 0 };
+		sk[5] = ui_coolant_sk();
 		return;
 	}
 	static char s1[24], s5[24];
@@ -454,12 +474,12 @@ void run_sk(sk_t sk[7])
 	else if (C.macro_on) snprintf(s1, sizeof s1, "macro");
 	else snprintf(s1, sizeof s1, "%s", C.armed == ARM_RUN ? "run" : C.armed == ARM_TRYCUT ? "dry run" : "simulate");
 	snprintf(s5, sizeof s5, "armed: %s", ARMED[C.armed]);
-	sk[0] = (sk_t){ "Start", s1 };
+	sk[0] = (sk_t){ "Start", s1, 0, ui_sk_can(C_START, NULL) };   /* no program, not homed, outside the limits ... */
 	sk[1] = (sk_t){ "Pause", "feed hold", 0, can(C_PAUSE, NULL, SRC_PANEL) ? SK_OFF : 0 };   /* nothing to pause: greyed out */
 	sk[2] = (sk_t){ "Reset", rewind_asking() ? "again = line 1" : C.resume_line >= 0 || C.work_done >= 0 ? "to line 1 (asks)" : C.agent.on ? "close agent card" : "stop" };
 	/* the state it is in, not the next one (user 2026-11-02); F4 cycles 2D -> ISO -> G-code */
 	sk[3] = (sk_t){ "View", U.view.saver ? "G-code" : U.view.iso ? "ISO" : "2D plan" };
-	sk[4] = (sk_t){ "TryCut", s5 };
+	sk[4] = (sk_t){ "TryCut", s5, 0, run_arm_why() ? SK_OFF : 0 };
 	sk[5] = ui_spindle_sk();
 	if (ui_pane() == 2) jog_pane_sk(sk);
 }
@@ -473,7 +493,7 @@ void run_key(pkey_t k, bool sh)
 			act(C_START, NULL, SRC_PANEL);
 			break;
 		case K_F2:                                         /* user 2026-10-24: the coordinate system */
-			U.wcssel = true; U.wcssel_t = now_ms();      /* F1-F6 become G54-G59 */
+			ui_wcs_menu();                               /* F1-F6 become G54-G59 */
 			break;
 		case K_F3: rewind_press(); break;
 		case K_F4: U.view.yaw = -30; U.view.pitch = 32; U.view.zoom = 1; U.view.panx = U.view.pany = 0; break;
@@ -494,7 +514,7 @@ void run_key(pkey_t k, bool sh)
 	}
 	if (sh) {                                              /* ALT: the second printed word */
 		if (k == K_XM) { act(C_GOTOZERO, NULL, SRC_PANEL); return; }
-		if (k == K_ENTER) { U.homesel = true; U.homesel_t = now_ms(); return; }   /* the Home menu */
+		if (k == K_ENTER) { ui_home_menu(); return; }      /* the Home menu */
 		if (k == K_MOD) { ui_goto(SCR_WORK); U.pane[SCR_WORK] = 1; return; }   /* the probe routines */
 		if (k == K_YM) {
 			if (ctl_busy()) { ctl_toast(true, "Jog is locked while %s", STATE_NAMES[C.m]); return; }
@@ -519,7 +539,7 @@ void run_key(pkey_t k, bool sh)
 		else U.view.iso = true;
 		return;
 	case K_F5:
-		if (ctl_busy() || C.m == M_TOOL) { ctl_toast(true, "Arming can only change while idle"); return; }
+		if (run_arm_why()) { ctl_toast(true, "%s", run_arm_why()); return; }
 		C.armed = (C.armed + 1) % 3;
 		ctl_toast(false, "Armed: %s", C.armed == ARM_RUN ? "Run" : C.armed == ARM_TRYCUT ? "TryCut (spindle off, Z at safe height)" : "Simulate (no motion)");
 		return;
@@ -532,7 +552,7 @@ void run_key(pkey_t k, bool sh)
 			for (int i = 0; i < C.agent.n; i++)
 				if (!C.agent.step[i].done && !strcmp(C.agent.step[i].check, "operator")) { C.agent.step[i].done = true; ctl_toast(false, "Confirmed: %s", C.agent.step[i].text); return; }
 		}
-		if (k == K_SEL) { U.wcssel = true; U.wcssel_t = now_ms(); return; }   /* A+ : the WCS menu */
+		if (k == K_SEL) { ui_wcs_menu(); return; }       /* A+ : the WCS menu */
 		ui_view_key(k);
 		return;
 	}

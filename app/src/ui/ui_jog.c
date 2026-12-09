@@ -97,23 +97,25 @@ void jog_sk(sk_t sk[7])
 		/* the keys show the STATE, not the next value (user 2026-11-02): "> G59 <" is the active
 		 * WCS (the key cycles it), Drives "On" in green / "Off" in red */
 		snprintf(a5, sizeof a5, "> G%d <", 54 + WD.active);
-		sk[0] = (sk_t){ "Home", "all / one axis" };
-		sk[1] = (sk_t){ "Safe Z", "Z up only" };
-		sk[2] = (sk_t){ "Drives", C.m == M_OFF ? "Off" : "On", C.m == M_OFF ? COL_RED : COL_GREEN };
+		static const arg_t up = { .kind = 1 };
+		sk[0] = (sk_t){ "Home", "all / one axis", 0, ui_sk_can(C_HOME, NULL) };
+		sk[1] = (sk_t){ "Safe Z", "Z up only", 0, ui_sk_can(C_GOTOZERO, &up) };
+		sk[2] = (sk_t){ "Drives", C.m == M_OFF ? "Off" : "On", C.m == M_OFF ? COL_RED : COL_GREEN, ui_sk_can(C.m == M_OFF ? C_DRIVES_ON : C_DRIVES_OFF, NULL) };
 		sk[3] = (sk_t){ "Step", a4 };
-		sk[4] = (sk_t){ "WCS", a5 };
-		sk[5] = (sk_t){ "Coolant", C.coolant & 1 ? "on" : "off" };
+		sk[4] = (sk_t){ "WCS", a5, 0, ui_wcs_why() ? SK_OFF : 0 };
+		sk[5] = ui_coolant_sk();
 		return;
 	}
 	static char s4[16], s5[24];
 	if (JOG_STEPS[U.step] > 0) snprintf(s4, sizeof s4, "%g mm", JOG_STEPS[U.step]); else snprintf(s4, sizeof s4, "continuous");
 	snprintf(s5, sizeof s5, "> G%d <", 54 + WD.active);
 	static char s2[16]; snprintf(s2, sizeof s2, "G%d XY", 54 + WD.active);
-	sk[0] = (sk_t){ "Home", "all / one axis" };
-	sk[1] = (sk_t){ "Goto 0", s2 };
-	sk[2] = (sk_t){ "Drives", C.m == M_OFF ? "Off" : "On", C.m == M_OFF ? COL_RED : COL_GREEN };
+	/* greyed out where the press is refused: the same can() the key asks */
+	sk[0] = (sk_t){ "Home", "all / one axis", 0, ui_sk_can(C_HOME, NULL) };
+	sk[1] = (sk_t){ "Goto 0", s2, 0, ui_sk_can(C_GOTOZERO, NULL) };
+	sk[2] = (sk_t){ "Drives", C.m == M_OFF ? "Off" : "On", C.m == M_OFF ? COL_RED : COL_GREEN, ui_sk_can(C.m == M_OFF ? C_DRIVES_ON : C_DRIVES_OFF, NULL) };
 	sk[3] = (sk_t){ "Step", s4 };
-	sk[4] = (sk_t){ "WCS", s5 };
+	sk[4] = (sk_t){ "WCS", s5, 0, ui_wcs_why() ? SK_OFF : 0 };
 	sk[5] = ui_spindle_sk();
 }
 
@@ -126,7 +128,7 @@ void jog_key(pkey_t k, bool sh)
 		if (k == K_F2) { arg_t z = { .kind = 1 }; act(C_GOTOZERO, &z, SRC_PANEL); }
 		if (k == K_F4) U.step = (U.step + NJOG_STEPS - 1) % NJOG_STEPS;
 		if (k == K_F5) {
-			if (ctl_busy() || C.m == M_TOOL) { ctl_toast(true, "Change the WCS when idle"); return; }
+			if (ui_wcs_why()) { ctl_toast(true, "%s", ui_wcs_why()); return; }
 			WD.active = (WD.active + NWCS - 1) % NWCS; workdata_save(C.wd_path);
 			ctl_toast(false, "Touch-off now sets G%d", 54 + WD.active);
 		}
@@ -134,12 +136,12 @@ void jog_key(pkey_t k, bool sh)
 		return;
 	}
 	switch (k) {
-	case K_F1: U.homesel = true; U.homesel_t = now_ms(); return;   /* the Home menu: All X Y Z A */
+	case K_F1: ui_home_menu(); return;                 /* the Home menu: All X Y Z A */
 	case K_F2: act(C_GOTOZERO, NULL, SRC_PANEL); return;
 	case K_F3: act(C.m == M_OFF ? C_DRIVES_ON : C_DRIVES_OFF, NULL, SRC_PANEL); return;
 	case K_F4: U.step = (U.step + 1) % NJOG_STEPS; return;
 	case K_F5:
-		if (ctl_busy() || C.m == M_TOOL) { ctl_toast(true, "Change the WCS when idle"); return; }
+		if (ui_wcs_why()) { ctl_toast(true, "%s", ui_wcs_why()); return; }
 		WD.active = (WD.active + 1) % NWCS; workdata_save(C.wd_path);
 		ctl_toast(false, "Touch-off now sets G%d", 54 + WD.active); return;
 	case K_F6: act(C_SPINDLE, NULL, SRC_PANEL); return;
@@ -163,7 +165,7 @@ void jog_key(pkey_t k, bool sh)
 	if (k == K_YP || k == K_YM) { U.jog_field = CLAMP(U.jog_field + (k == K_YM ? 1 : -1), 0, 3); return; }
 	int d = k == K_XP ? 1 : k == K_XM ? -1 : 0;
 	if (U.jog_field == 1 && d) U.step = (U.step + d + NJOG_STEPS) % NJOG_STEPS;
-	if (U.jog_field == 2 && d && !ctl_busy() && C.m != M_TOOL) { WD.active = (WD.active + d + NWCS) % NWCS; workdata_save(C.wd_path); }
+	if (U.jog_field == 2 && d && !ui_wcs_why()) { WD.active = (WD.active + d + NWCS) % NWCS; workdata_save(C.wd_path); }
 	if (k == K_ENTER || k == K_MOD || k == K_SEL) {
 		if (U.jog_field == 0) ui_editor_open("Edge finder / tool Ø", SET.edge_dia, SET.tool_dec, "mm", 2, 50, false, false, set_edge, 0);
 		if (U.jog_field == 3) {
