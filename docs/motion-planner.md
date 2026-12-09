@@ -42,6 +42,21 @@ speed at which no axis exceeds that:
 A junction-deviation tolerance (`planner.junction_dev`, default 0.02 mm, 0 = off) adds the
 usual centripetal limit; the lower of the two applies.
 
+A run of chords at gentle turns (below 0.6 rad) is a curve, and the sideways acceleration
+v²/r must stay within the axes' acceleration. The radius is the mean of both chord lengths
+divided by the turn, at the junction and for both chords' own speed caps.
+
+## Path smoothing (`planner.path_tol`, G64 P)
+
+G1 runs (not rapids, arc chords or A moves) may leave each programmed point by up to the
+path tolerance (default 0.04 mm, 0 = exact) so that CAM polylines run at feed. In the queue,
+before a segment executes, the newest segment absorbs points that stay within tol/4 of a
+longer chord (merge), and the queued vertices move within 3/4 tol of their programmed
+points to minimise the bending energy Σ h·|κ|² (projected Gauss–Seidel over the newest 16
+vertices). Turns above 0.6 rad are real corners and stay exactly where they are. Merged
+segments show and resume from their first source line. Details, measurements and the math:
+[path-smoothing.md](path-smoothing.md).
+
 ## Braking for what's coming
 
 Every time segments are added (or the feed override changes) the planner re-plans:
@@ -109,6 +124,7 @@ what's ahead. `GET /api/v1/status` reports it as `overrides.feedApplied`.
 | `axis.X.jerk` down | softer, smoother starts and stops; longer braking |
 | `axis.X.accel` | overall braking / speed-up rate |
 | `planner.junction_dev` | 0 = corners limited by the corner jump only |
+| `planner.path_tol` | how far a G1 path may leave its points to run smoothly; 0 = exact |
 | `planner.lookahead` | minimum segments ahead (distance-based depth applies too) |
 
 Not verified with motors attached yet: the step counts are exact on the real FPGA, but the

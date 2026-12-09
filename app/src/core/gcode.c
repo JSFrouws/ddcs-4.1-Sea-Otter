@@ -22,6 +22,7 @@ void gc_begin(gc_t *g, const char *text, size_t len, const double mpos[NAXES])
 	g->retract_r = false;
 	g->default_feed = SET.default_feed; g->feed = SET.default_feed;
 	g->feedmode = 94; g->ccomp = 40; g->tlo_code = 49;
+	g->path_tol = -1;
 	memcpy(g->pos, mpos, sizeof g->pos);
 	g->line = -1;
 	g->force_wcs = -1;
@@ -575,6 +576,7 @@ static gc_op_t *push(gc_t *g, op_kind_t k)
 	}
 	memset(o, 0, sizeof *o);
 	o->kind = k; o->line = g->line; o->feed = g->bfeed;
+	o->tol = g->exact ? 0.0f : (float)g->path_tol;
 	memcpy(o->end, g->pos, sizeof o->end);
 	return o;
 }
@@ -1278,7 +1280,14 @@ static int exec_block(gc_t *g, words_t *w, bool emit, bool *call65)
 		case 600: warnf(g, "G60 ignored (single-direction approach)"); break;
 		case 610: g->exact = true; break;
 		case 611: case 620: case 630: warnf(g, "G%g ignored", c / 10.0); break;
-		case 640: g->exact = false; break;
+		case 640:                                     /* G64 [P tol]: blend; P = path tolerance (LinuxCNC) */
+			g->exact = false;
+			if (w->has[W('P')]) {
+				double p = w->v[W('P')] * (g->inches ? 25.4 : 1);
+				if (p < 0 || p > 1) return fail(g, "G64 P%g: path tolerance must be 0 to 1 mm", w->v[W('P')]);
+				g->path_tol = p;
+			} else g->path_tol = -1;
+			break;
 		case 650: *call65 = true; break;
 		case 660: return fail(g, "G66 modal macro call not supported");
 		case 730: case 760: case 810: case 820: case 830: case 850: case 860: case 890: newcycle = c / 10; break;

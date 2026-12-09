@@ -79,6 +79,7 @@ const setting_desc_t SETTINGS[] = {
 	{ "motion.queue_ms", "Axes", "Motion kept queued in the FPGA", "ms", ST_INT, O(queue_ms), 20, 200, 0, 0, 1, 0 },
 	{ "planner.lookahead", "Axes", "Planner lookahead (segments)", "", ST_INT, O(lookahead), 4, 400, 0, 0, 1, 0 },
 	{ "planner.junction_dev", "Axes", "Corner tolerance", "mm", ST_DBL, O(junction_dev), 0, 1, 3, 0, 1, 0 },
+	{ "planner.path_tol", "Axes", "Path tolerance (smoothing)", "mm", ST_DBL, O(path_tol), 0, 0.5, 3, 0, 1, 0 },
 	{ "gcode.default_feed", "Jog & touch-off", "Feed when a program sets none", "mm/min", ST_DBL, O(default_feed), 1, 20000, 0, 0, 1, 0 },
 	{ "pendant.on", "Pendant", "MPG pendant fitted (optional)", "", ST_BOOL, O(pendant), 0, 1, 0, 0, 0, 0 },
 	{ "pendant.quick_ms", "Pendant", "Quick press = Enter, shorter than", "ms", ST_INT, O(quick_ms), 100, 1500, 0, 0, 0, 0 },
@@ -173,6 +174,7 @@ void settings_defaults(settings_t *s)
 	s->out_enable = 0; s->enable_level = 0;                  /* user 2026-10-31: unused until chosen */
 	s->safe_z = 5; s->jog_speed = 20; s->default_feed = 1000;
 	s->lookahead = 64; s->junction_dev = 0.02;
+	s->path_tol = 0.04;                                      /* owner 2026-11-28: smooth CAM polylines within 0.04 mm */
 	s->park[0] = 380; s->park[1] = 180; s->park[2] = -5;      /* back corner, Z up (inside the soft limits) */
 	s->tc[0] = 200; s->tc[1] = 20; s->tc[2] = -5;            /* front middle, Z up */
 	s->warm_rpm = 8000; s->warm_s = 120;
