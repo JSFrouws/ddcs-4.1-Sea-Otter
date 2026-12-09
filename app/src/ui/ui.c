@@ -115,6 +115,15 @@ void ui_goto(scr_t s)
 	if (U.screen == SCR_WORK) { extern void probes_scan(void); probes_scan(); }
 }
 
+/* While a program runs the Run page's focus is the toolpath pane, so the listing follows the
+ * running line: every start (panel, API, resume from Hold, after a tool change) lands here,
+ * and Tab stays there until the run holds or ends (owner: the listing stayed on the picked
+ * resume line while the machine ran on) */
+static void run_follow(void)
+{
+	if (C.m == M_RUN && U.pane[SCR_RUN] % 3 != 0) { U.pane[SCR_RUN] = 0; U.rjmode = 0; U.dirty = true; }
+}
+
 /* MODE swaps Run and Jog; while a program runs it always returns to it, from any screen
  * (user 2026-11-02) */
 static void toggle_mode(void)
@@ -127,6 +136,7 @@ static void toggle_mode(void)
 void ui_key(pkey_t k)
 {
 	U.dirty = true;
+	run_follow();
 	bool sh = U.shift;
 	bool moving = ctl_busy() || !motion_idle(&C.mo);
 	/* the HMI message box is up: Shift+F7 acknowledges it on every screen (even over the digit
@@ -182,6 +192,8 @@ void ui_key(pkey_t k)
 		int n = ui_npanes(U.screen), p = (U.pane[U.screen] + (sh ? n - 1 : 1)) % n;
 		/* Run's jog pane only while no program runs (user 2026-11-08) */
 		if (U.screen == SCR_RUN && p == 2 && !run_jog_allowed()) p = (p + (sh ? n - 1 : 1)) % n;
+		/* nor the listing while it runs: it follows the running line (on Hold it can be browsed) */
+		if (U.screen == SCR_RUN && C.m == M_RUN) { p = 0; ctl_toast(false, "The listing follows the program while it runs - Pause to browse it"); }
 		U.pane[U.screen] = p; U.rjmode = 0;
 	}
 	else switch (U.screen) {
@@ -209,6 +221,7 @@ void ui_render(fb_t *fb)
 	gfx_fill(fb, 0, 140, SCR_W, SCR_H - 140, COL_BG1); });
 	if (ui_yield) STALL_WATCH("render:yield", ui_yield());   /* the long draws outside the toolpath yield too (2026-10-31) */
 	if (C.m == M_RUN && U.screen == SCR_JOG) U.screen = SCR_RUN;   /* started remotely while on Jog */
+	run_follow();
 	if (U.screen == SCR_RUN && U.pane[SCR_RUN] % 3 == 2 && !run_jog_allowed()) { U.pane[SCR_RUN] = 0; U.rjmode = 0; }   /* a program started: back to the toolpath */
 	static uint32_t load_seen;                            /* a program loaded (panel, API, Files): */
 	if (C.load_seq != load_seen) {                       /* the Run page back on the toolpath (owner 2026-11-08) */

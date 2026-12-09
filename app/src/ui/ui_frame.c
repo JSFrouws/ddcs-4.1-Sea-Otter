@@ -198,6 +198,7 @@ static void side_strip(fb_t *fb)
 	int n = ui_npanes(U.screen), p = ui_pane();
 	int nx = (p + 1) % (n > 0 ? n : 1);
 	if (U.screen == SCR_RUN && nx == 2 && !run_jog_allowed()) nx = 0;   /* Tab skips the jog pane while a program runs */
+	if (U.screen == SCR_RUN && C.m == M_RUN) nx = 0;                    /* and stays on the toolpath while it runs */
 	if (n > 1) { snprintf(tab, sizeof tab, "→ %s", ui_pane_name(U.screen, nx)); snprintf(tsub, sizeof tsub, "pane %d/%d", p + 1, n); }
 	else { snprintf(tab, sizeof tab, "—"); snprintf(tsub, sizeof tsub, "one pane"); }
 	if (U.ed.on) { snprintf(s1, sizeof s1, "ALT"); snprintf(s2, sizeof s2, "ZERO = clear"); }

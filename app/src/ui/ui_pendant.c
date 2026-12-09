@@ -1,7 +1,7 @@
 /* Pendant (optional - every action also has a panel key):
  *   wheel, hold released ........ MOVE: cursor / list focus / turn the view, never changes values
  *   wheel, hold, axis OFF ........ CHANGE: digit, field value, tilt, program scrub (X1/X10/X100);
- *                                  while running: X1 feed %, X10 spindle %, X100 feed % ×10
+ *                                  while running: X1 feed %, X10 spindle %, X100 nothing
  *   wheel, hold, axis X/Y/Z/4 .... JOG 0.001 / 0.010 / 0.100 mm per detent (state machine permitting)
  *   quick press of hold (< quick_ms, no turning, axis OFF) = Enter on the focused item
  * Positions 5 and 6 of the axis switch have no wires: they read exactly like OFF.
@@ -43,7 +43,8 @@ void ui_pendant_change(int n)
 	if (U.ed.on) { ui_editor_turn(n); return; }
 	if (C.m == M_RUN || C.m == M_HOLD) {
 		int mult = C.pend.mult;
-		arg_t a = { .kind = mult == 10 ? 1 : 0, .delta = n * (mult == 100 ? 10 : 2) };   /* 2 % steps (x100: 10 %) */
+		if (mult == 100) return;                                     /* X100 changes nothing here (owner: no 10 % feed steps) */
+		arg_t a = { .kind = mult == 10 ? 1 : 0, .delta = n * 2 };    /* 2 % per click: X1 feed, X10 spindle */
 		act(C_OVERRIDE, &a, SRC_PANEL);
 		ctl_toast(false, a.kind ? "Spindle %d%%" : "Feed %d%%  ·  rapid %d%%", a.kind ? C.mo.spin_ov : C.mo.feed_ov, rapid_override(C.mo.feed_ov));
 		return;

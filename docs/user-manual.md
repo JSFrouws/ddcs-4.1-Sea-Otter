@@ -220,7 +220,7 @@ neither stops a jog nor reads as "already touching" at the next probing move.
 
 ### 3.5 During the run
 - **Overrides**: pendant switch OFF + hold the dead-man + turn the wheel:
-  **X1 = feed**, **X10 = spindle** (2 % per click), **X100 = feed in 10 % steps**.
+  **X1 = feed**, **X10 = spindle** (2 % per click). **X100** changes nothing here.
   Feed and spindle go up to **300 %**. The bars stop at 200 % and the number shows the rest
   in amber. **Rapid follows the feed down** and never goes above 100 %. Its bar is half
   width, so 100 % lines up on all three bars.
@@ -236,6 +236,12 @@ neither stops a jog nor reads as "already touching" at the next probing move.
   simpler model is shown (a little long); for very long programs the exact one follows within
   minutes. *…* means it is still being worked out. The operator's tool changes are not in it;
   *+ N tool changes* is shown below it instead.
+- **The listing follows the run**: every start (F1, a start over the network, F1 after a
+  Pause, going on after a tool change) puts the focus on the toolpath pane, and the program
+  listing below it scrolls with the line being run, also when you had just picked a resume
+  line in the Program pane. While the program runs **Tab** stays on the toolpath. On
+  **Pause** (and at a tool change) Tab reaches the Program pane to look through the listing;
+  Start puts the focus back.
 - **In the view pane** (Tab): **X± / Y±** move the view, in 2D and ISO alike (40 px a press;
   the keys move the camera, so X+ looks further right and the picture slides left). The ISO
   view stays at its one angle; it no longer turns or tilts (2026-11-08). **Cancel / Enter**
@@ -628,7 +634,7 @@ right now, the LEDs and the FPGA position counters. **F6** or **Cancel** goes ba
 | Input | Does |
 |---|---|
 | Wheel, dead-man released | **Moves the focus**: list items, settings, digit cursor, view |
-| Wheel, dead-man held, switch OFF | **Changes** the focused value; while running: overrides |
+| Wheel, dead-man held, switch OFF | **Changes** the focused value; while running: overrides (X1 feed, X10 spindle, X100 nothing; § 3.5) |
 | Wheel, dead-man held, switch X/Y/Z/4 | **Jogs** that axis 0.001 / 0.01 / 0.1 mm per count (refused while running) |
 | Quick press of the dead-man (switch OFF) | **Enter** on the focused item |
 | **Jog screen**: dead-man held, switch X/Y/Z/4 | That axis's row lights up in a soft amber (on Jog and Run) and the jog pane is focused: only then does the wheel jog |

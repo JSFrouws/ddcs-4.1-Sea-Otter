@@ -326,6 +326,23 @@ void test_ui(void)
 	pd.held = true; pd.mult = 1;
 	ui_pendant(&pd, 8);                              /* running: hold + wheel counter-clockwise = feed - */
 	CHECK(C.mo.feed_ov == 96 && rapid_override(C.mo.feed_ov) == 96);   /* 2 % per detent */
+	{                                                /* X100 changes no override (owner: no 10 % feed steps); X10 = spindle */
+		int m0 = C.pend.mult, s0 = C.mo.spin_ov;
+		C.pend.mult = 100; pd.mult = 100;
+		ui_pendant(&pd, 8); ui_pendant(&pd, -40);
+		CHECK(C.mo.feed_ov == 96 && C.mo.spin_ov == s0);
+		C.pend.mult = 10; pd.mult = 10;
+		ui_pendant(&pd, -8);
+		CHECK(C.mo.feed_ov == 96 && C.mo.spin_ov == s0 + 4);
+		ui_pendant(&pd, 8);
+		CHECK(C.mo.spin_ov == s0);
+		C.pend.mult = 1; pd.mult = 1;
+		ui_pendant(&pd, -4);                         /* X1 still the feed, 2 % a click */
+		CHECK(C.mo.feed_ov == 98);
+		ui_pendant(&pd, 4);
+		CHECK(C.mo.feed_ov == 96);
+		C.pend.mult = m0;
+	}
 	pd.axis = 0;
 	double x0 = C.mo.pos[AX_X];
 	ui_pendant(&pd, 40);                             /* X selected while running: refused */
@@ -430,6 +447,84 @@ void test_ui(void)
 		ui_key(K_ENTER); CHECK(C.m == M_RUN && WD.loaded_tool == 4);
 		fx_until_idle(30000);
 		CHECK(C.m == M_IDLE);
+	}
+	/* a start puts the Run page on the toolpath pane and the listing follows the running line
+	 * (owner: a resume line had just been picked in the Program pane, and the listing stayed on
+	 * it while the machine ran on): panel F1, a start over the API, F1 on Hold, after a tool change */
+	{
+		static char lp[4096];
+		int o = snprintf(lp, sizeof lp, "G21 G90 G54\nG0 X10 Y10\n");
+		for (int i = 0; i < 150; i++) o += snprintf(lp + o, sizeof lp - o, "G1 X%d F900\n", i & 1 ? 10 : 11);
+		snprintf(lp + o, sizeof lp - o, "M30\n");
+		arg_t ld = { .path = "long.nc", .text = lp, .len = strlen(lp) };
+		const uint16_t curc = RGB(0x17, 0x4a, 0x78);            /* the running line's bar */
+		int armed0 = C.armed;
+		bool rs0 = SET.remote_start;
+		SET.remote_start = true;                                /* the API may start (off by default) */
+		bool iso0 = U.view.iso, sav0 = U.view.saver;
+		C.armed = ARM_RUN; U.view.iso = false; U.view.saver = false;
+		for (int via = 0; via < 2; via++) {                     /* 0 = panel F1, 1 = the API's start */
+			act(C_LOAD, &ld, SRC_PANEL);
+			CHECK(C.load_ok && C.prog.nlines > 150);
+			U.screen = SCR_RUN; U.pane[SCR_RUN] = 0;
+			ui_render(&fb);
+			ui_key(K_TAB); CHECK(ui_pane() == 1);               /* the Program pane: a line is picked */
+			U.prog_line = 3;
+			ui_render(&fb);
+			if (via == 0) ui_key(K_F1); else CHECK(act(C_START, NULL, SRC_API));
+			CHECK(C.m == M_RUN);
+			for (int i = 0; i < 6000 && C.m == M_RUN && ctl_cur_line() < 80; i++) fx_run(10);
+			CHECK(C.m == M_RUN && ctl_cur_line() >= 80);
+			ui_render(&fb);
+			CHECK(ui_pane() == 0);                              /* on the toolpath */
+			int bar = 0;                                        /* the running line is in the listing */
+			for (int y = BODY_Y; y < SCR_H - SK_H; y++) bar += fb.px[y * SCR_W + 312] == curc;
+			CHECK(bar >= 10);
+			ui_key(K_TAB); CHECK(ui_pane() == 0);               /* while it runs Tab stays there */
+			ui_key(K_TAB); CHECK(ui_pane() == 0);
+			if (via == 0) snap("13c_run_listing_follows");
+			/* on Hold the listing can be browsed; Start puts the focus back */
+			ui_key(K_F2);
+			for (int i = 0; i < 2000 && C.m != M_HOLD; i++) fx_run(10);
+			CHECK(C.m == M_HOLD);
+			ui_render(&fb);
+			ui_key(K_TAB); CHECK(ui_pane() == 1);
+			ui_render(&fb); CHECK(ui_pane() == 1);
+			ui_key(K_TAB); CHECK(ui_pane() == 0);               /* the jog pane stays closed */
+			ui_key(K_TAB); CHECK(ui_pane() == 1);
+			if (via == 0) ui_key(K_F1); else CHECK(act(C_START, NULL, SRC_API));
+			CHECK(C.m == M_RUN);
+			ui_render(&fb);
+			CHECK(ui_pane() == 0);
+			act(C_STOP, NULL, SRC_PANEL);
+			fx_until_idle(5000);
+			CHECK(C.m == M_IDLE);
+			ui_render(&fb);
+			ui_key(K_TAB); CHECK(ui_pane() == 1);               /* stopped: Program and Jog open again */
+			ui_key(K_TAB); CHECK(ui_pane() == 2);
+			U.pane[SCR_RUN] = 0; U.rjmode = 0;
+			C.resume_line = -1; C.work_done = -1;
+		}
+		/* after a tool change: the Program pane had the focus at the change */
+		const char *tp = "G21 G90 G54\nG0 X5 Y5\nG1 X6 F600\nT4 M6\nG1 X20 F300\nG1 X5\nM30\n";
+		arg_t l2 = { .path = "two-tools.nc", .text = tp, .len = strlen(tp) };
+		act(C_LOAD, &l2, SRC_PANEL);
+		WD.loaded_tool = 1;
+		U.screen = SCR_RUN; U.pane[SCR_RUN] = 0;
+		ui_key(K_F1);
+		for (int i = 0; i < 6000 && C.m == M_RUN; i++) fx_run(10);
+		CHECK(C.m == M_TOOL);
+		ui_render(&fb);
+		ui_key(K_TAB); CHECK(ui_pane() == 1);
+		ui_key(K_F1); CHECK(C.tc_confirm && C.m == M_TOOL);
+		ui_key(K_ENTER); CHECK(C.m == M_RUN);
+		ui_render(&fb);
+		CHECK(ui_pane() == 0);
+		fx_until_idle(30000);
+		CHECK(C.m == M_IDLE);
+		SET.remote_start = rs0;
+		C.armed = armed0; U.view.iso = iso0; U.view.saver = sav0;
+		C.resume_line = -1; C.work_done = -1;
 	}
 	/* HMI message (net/api_message.h): posted over the API, boxed on every screen, Shift+F7
 	 * acknowledges it - and only that, not the usual "back to the last screen" */
