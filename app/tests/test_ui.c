@@ -585,12 +585,35 @@ void test_ui(void)
 			CHECK(!strcmp(ui_sk_shown[0].label, "Start") && ui_sk_shown[0].on != SK_OFF);
 			CHECK(!strcmp(ui_sk_shown[1].label, "Pause") && ui_sk_shown[1].on == SK_OFF);
 			ui_key(K_F2); CHECK(C.m == M_IDLE && strstr(C.msg, "Nothing to pause"));
+			/* Shift colours a key only when it changes it; a Shift key that would be refused is
+			 * greyed out. Idle, a program loaded: every Run key has a second function */
+			C.msg[0] = 0; ui_render(&fb); snap("14a_run_idle");
+			CHECK(ui_sk_alt == 0);
+			U.shift = true; ui_render(&fb); snap("14b_run_idle_shift");
+			CHECK(ui_sk_alt == 0x7f);
+			CHECK(!strcmp(ui_sk_shown[4].label, "Goto line") && ui_sk_shown[4].on != SK_OFF);
+			CHECK(!strcmp(ui_sk_shown[5].label, "Coolant") && (ui_sk_shown[5].on == SK_OFF) == !SET.out_flood);
+			U.screen = SCR_SETTINGS; ui_render(&fb);            /* a page without second functions: only F7 changes */
+			CHECK(ui_sk_alt == 0x40);
+			U.screen = SCR_JOG; ui_render(&fb);                 /* Jog: Home and Drives stay what they are */
+			CHECK(!(ui_sk_alt & 1) && !(ui_sk_alt & 4) && (ui_sk_alt & 2) && (ui_sk_alt & 0x20));
+			U.screen = SCR_RUN; U.shift = false;
 			ui_key(K_F1);
 			CHECK(C.m == M_RUN && C.run_mode == ARM_TRYCUT);
 			ui_render(&fb);                                     /* running: the other way round */
 			CHECK(!strcmp(ui_sk_shown[0].label, "Start") && ui_sk_shown[0].on == SK_OFF);
 			CHECK(!strcmp(ui_sk_shown[1].label, "Pause") && ui_sk_shown[1].on != SK_OFF);
 			ui_key(K_F1); CHECK(C.m == M_RUN && strstr(C.msg, "Already running"));
+			/* running, with Shift: Start, Pause and Reset stay what they are (not orange), View
+			 * changes, Goto line is greyed out and still says why */
+			C.msg[0] = 0; ui_render(&fb); snap("14c_run_running");
+			U.shift = true; ui_render(&fb); snap("14d_run_running_shift");
+			CHECK(!(ui_sk_alt & 2) && !(ui_sk_alt & 4) && (ui_sk_alt & 8) && (ui_sk_alt & 0x40));
+			CHECK(ui_sk_shown[0].on == SK_OFF && !strcmp(ui_sk_shown[1].label, "Pause") && ui_sk_shown[2].on == SK_OFF);
+			CHECK(!strcmp(ui_sk_shown[4].label, "Goto line") && ui_sk_shown[4].on == SK_OFF);
+			ui_key(K_F5);                                       /* Shift + F5 */
+			CHECK(!U.ed.on && C.m == M_RUN && strstr(C.msg, "Stop the program before choosing a line"));
+			CHECK(!U.shift);
 			for (int i = 0; i < 9000 && C.m == M_RUN && ctl_cur_line() < 150; i++) { fx_run(10); if (i % 10 == 0) ui_render(&fb); }
 			CHECK(C.m == M_RUN && ctl_cur_line() >= 150);
 			ui_render(&fb);
@@ -620,6 +643,15 @@ void test_ui(void)
 			snap("13e_pause_while_browsing");
 			CHECK(!strcmp(ui_sk_shown[0].label, "Start") && ui_sk_shown[0].on != SK_OFF);   /* on hold: both lit */
 			CHECK(!strcmp(ui_sk_shown[1].label, "Stop") && ui_sk_shown[1].on != SK_OFF);
+			/* on hold, with Shift: Start, Stop and Reset are the same keys; Goto line greyed out */
+			C.msg[0] = 0; ui_render(&fb); snap("14e_run_hold");
+			U.shift = true; ui_render(&fb); snap("14f_run_hold_shift");
+			CHECK(!(ui_sk_alt & 1) && !(ui_sk_alt & 2) && !(ui_sk_alt & 4) && (ui_sk_alt & 8));
+			CHECK(!strcmp(ui_sk_shown[0].label, "Start") && ui_sk_shown[0].on != SK_OFF);
+			CHECK(!strcmp(ui_sk_shown[4].label, "Goto line") && ui_sk_shown[4].on == SK_OFF);
+			ui_key(K_F5);
+			CHECK(!U.ed.on && C.m == M_HOLD && U.prog_line == at && strstr(C.msg, "Stop the program before choosing a line"));
+			ui_render(&fb);
 			ui_key(K_YM); CHECK(U.prog_line == at + 1);         /* still browsing */
 
 			/* TryCut: the spindle key is the operator's, on hold and running (M3 / M5 do nothing

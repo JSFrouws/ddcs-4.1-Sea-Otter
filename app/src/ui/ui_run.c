@@ -433,8 +433,9 @@ void run_sk(sk_t sk[7])
 		sk[1] = (sk_t){ "WCS", "pick G54-G59" };
 		sk[2] = (sk_t){ "Rewind", rewind_asking() ? "again = line 1" : "to line 1 (asks)" };
 		sk[3] = (sk_t){ "View", "fit / reset" };
-		sk[4] = (sk_t){ "Goto line", "sections" };
-		sk[5] = (sk_t){ "Coolant", C.coolant & 1 ? "on" : "off" };
+		/* greyed out where the press is refused (it still says why) */
+		sk[4] = (sk_t){ "Goto line", "sections", 0, !C.prog.loaded || ctl_busy() || C.m == M_TOOL ? SK_OFF : 0 };
+		sk[5] = (sk_t){ "Coolant", C.coolant & 1 ? "on" : "off", 0, !SET.out_flood || can(C_COOLANT, NULL, SRC_PANEL) ? SK_OFF : 0 };
 		return;
 	}
 	static char s1[24], s5[24];

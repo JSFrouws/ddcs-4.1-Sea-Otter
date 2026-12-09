@@ -42,8 +42,12 @@ Remote access with a password: [ssh-setup.md](ssh-setup.md).
 - **Top right**: active work offset (G54…), `Homed ✓/—`, and the machine **state**
   (READY, RUN, HOLD, TOOL CHANGE, E-STOP, LIMIT, DRIVES OFF, SIMULATE…).
 - **Soft keys F1–F7** along the bottom: their labels change per screen. **F7 is always
-  Page R**: it opens the **screen menu** (below). With **Shift** lit the labels turn amber
-  and show the second functions; the Shift button on the right turns orange.
+  Page R**: it opens the **screen menu** (below). With **Shift** lit the keys show their second functions; a key turns amber
+  only when Shift changes it (a key that stays the same, such as Pause while something moves,
+  keeps its colour), and the Shift button on the right turns orange.
+- **A greyed-out key** does nothing in the state the machine is in (Start while a program
+  runs, Pause while nothing moves, Shift + F5 *Goto line* while a program runs or is paused).
+  It stays readable, and pressing it says why.
 - **An orange key** (soft key or side button) means its mode or menu is active, for
   example Zero axis or Probe·Macro on the Run page, the screen menu on Page R, or Shift.
   Machine states such as the spindle or an output keep their on/off line instead.

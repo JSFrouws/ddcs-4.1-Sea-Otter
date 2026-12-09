@@ -131,13 +131,14 @@ static void banner(fb_t *fb)
 	gfx_text_fit(fb, &font_16, 12, BODY_Y + 5, CONTENT_W - 24, tc, b);
 }
 
+#define SK_OFF_TXT RGB(0x85, 0x92, 0xa5)                   /* SK_OFF: the label, white and the key's blue half and half */
+#define SK_OFF_SUB RGB(0x5c, 0x6d, 0x88)                   /* ... its F number and second line, a step dimmer */
 static void softkeys(fb_t *fb, const sk_t sk[7])
 {
 	int y = SCR_H - SK_H, w = SCR_W / 8;
 	gfx_vgrad(fb, 0, y, SCR_W, SK_H, RGB(0x0d, 0x2c, 0x56), RGB(0x08, 0x1f, 0x3f));
 	gfx_fill(fb, 0, y, SCR_W, 1, COL_EDGE2);
 	gfx_coral(fb, 0, y - 7, SCR_W);                          /* and above the soft keys */
-	uint16_t lc = U.shift ? COL_AMBER : (U.pagesel || U.wcssel) ? COL_CYAN : COL_TXT, fc = U.shift ? COL_AMBER : COL_CYAN;
 	if (U.pagesel || U.wcssel) gfx_fill(fb, 0, y + 1, w * 7, SK_H - 1, RGB(0x0b, 0x3a, 0x52));   /* the screen menu is open */
 	/* user 2026-10-23: keys that do nothing right now (the digit editor is open) are greyed out
 	 * until barely visible; Pause / Reset stay lit while something moves */
@@ -146,7 +147,19 @@ static void softkeys(fb_t *fb, const sk_t sk[7])
 	for (int i = 0; i < 8; i++) {
 		int x = i * w;
 		if (i) gfx_fill(fb, x, y + 6, 1, SK_H - 12, COL_EDGE);
-		bool dis = (U.ed.on && i < 7 && !(moving && (i == 1 || i == 2))) || (i < 7 && sk[i].on == SK_OFF);
+		/* Shift turns a key orange only when it changes it (owner 2026-12-09) */
+		bool alt = U.shift && i < 7 && (ui_sk_alt >> i & 1);
+		uint16_t lc = alt ? COL_AMBER : (U.pagesel || U.wcssel) ? COL_CYAN : COL_TXT, fc = alt ? COL_AMBER : COL_CYAN;
+		bool dis = U.ed.on && i < 7 && !(moving && (i == 1 || i == 2));
+		if (!dis && i < 7 && sk[i].on == SK_OFF) {
+			/* a key that does nothing in this state: readable, plainly not lit - halfway between an
+			 * enabled key's white and the key's blue (owner 2026-12-09: the editor's grey was too faint) */
+			char f[4]; snprintf(f, sizeof f, "F%d", i + 1);
+			gfx_text_c(fb, &font_12, x + w / 2, y + 2, SK_OFF_SUB, f);
+			gfx_text_c(fb, &font_16, x + w / 2, y + 15, SK_OFF_TXT, sk[i].label ? sk[i].label : "—");
+			if (sk[i].sub) gfx_text_c(fb, &font_12, x + w / 2, y + 34, SK_OFF_SUB, sk[i].sub);
+			continue;
+		}
 		if (dis) {
 			char f[4]; snprintf(f, sizeof f, "F%d", i + 1);
 			gfx_text_c(fb, &font_12, x + w / 2, y + 2, off, f);

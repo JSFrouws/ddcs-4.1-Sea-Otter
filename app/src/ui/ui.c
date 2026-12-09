@@ -9,6 +9,7 @@
 
 ui_t U;
 sk_t ui_sk_shown[7];
+uint8_t ui_sk_alt;
 void (*ui_yield)(void);
 const char *const KEY_NAMES[K__N] = { "", "F1", "F2", "F3", "F4", "F5", "F6", "F7",
 	"TAB", "SEL", "SHIFT", "MOD", "MODE", "CANCEL", "YP", "ENTER", "XM", "YM", "XP" };
@@ -251,48 +252,22 @@ void ui_key(pkey_t k) { run_follow(); key_do(k); run_follow(); }
 
 void ui_key_release(pkey_t k) { jog_key_release(k); U.dirty = true; }
 
-void ui_render(fb_t *fb)
+/* the seven soft keys as they are right now: the screen's own, then the menus and the keys
+ * that are the same on every screen while something moves. No drawing, nothing changed. */
+static void soft_keys(sk_t sk[7])
 {
-	sk_t sk[7];
-	memset(sk, 0, sizeof sk);
-	gfx_noclip(fb);
-	STALL_WATCH("render:bg", { gfx_vgrad(fb, 0, 0, SCR_W, 140, COL_BG0, COL_BG1);
-	gfx_fill(fb, 0, 140, SCR_W, SCR_H - 140, COL_BG1); });
-	if (ui_yield) STALL_WATCH("render:yield", ui_yield());   /* the long draws outside the toolpath yield too (2026-10-31) */
-	if (C.m == M_RUN && U.screen == SCR_JOG) U.screen = SCR_RUN;   /* started remotely while on Jog */
-	run_follow();
-	if (U.screen == SCR_RUN && U.pane[SCR_RUN] % 3 == 2 && !run_jog_allowed()) { U.pane[SCR_RUN] = 0; U.rjmode = 0; }   /* a program started: back to the toolpath */
-	static uint32_t load_seen;                            /* a program loaded (panel, API, Files): */
-	if (C.load_seq != load_seen) {                       /* the Run page back on the toolpath (owner 2026-11-08) */
-		load_seen = C.load_seq;
-		if (U.pane[SCR_RUN] % 3 == 2) { U.pane[SCR_RUN] = 0; U.rjmode = 0; }
-	}
-	run_probe_poll();
-	/* CPU saver ends on an E-stop or a limit: the operator needs to see where the tool is
-	 * (user requirement). It stays on ISO until changed again with F4. */
-	static mstate_t last_m;
-	if (C.m != last_m && (C.m == M_ESTOP || C.m == M_LIMIT) && U.view.saver) {
-		U.view.saver = false; U.view.iso = true;
-		ctl_toast(false, "G-code view off - showing the isometric view");
-	}
-	last_m = C.m;
-	gfx_clip(fb, 0, BODY_Y + ui_banner_h(), CONTENT_W, SCR_H - SK_H);
 	switch (U.screen) {
-	case SCR_RUN: STALL_WATCH("render:run", run_render(fb)); run_sk(sk); break;
-	case SCR_JOG: jog_render(fb); jog_sk(sk); break;
-	case SCR_FILES: files_render(fb); files_sk(sk); break;
-	case SCR_WORK: work_render(fb); work_sk(sk); break;
-	case SCR_TOOLS: tools_render(fb); tools_sk(sk); break;
-	case SCR_SETTINGS: set_render(fb); set_sk(sk); break;
-	case SCR_MACROS: macros_render(fb); macros_sk(sk); break;
-	case SCR_IO: io_render(fb); io_sk(sk); break;
-	case SCR_CUSTOM: custom_render(fb); custom_sk(sk); break;
+	case SCR_RUN: run_sk(sk); break;
+	case SCR_JOG: jog_sk(sk); break;
+	case SCR_FILES: files_sk(sk); break;
+	case SCR_WORK: work_sk(sk); break;
+	case SCR_TOOLS: tools_sk(sk); break;
+	case SCR_SETTINGS: set_sk(sk); break;
+	case SCR_MACROS: macros_sk(sk); break;
+	case SCR_IO: io_sk(sk); break;
+	case SCR_CUSTOM: custom_sk(sk); break;
 	default: break;
 	}
-	gfx_noclip(fb);
-	if (ui_yield) ui_yield();
-	if (U.pagesel && now_ms() - U.pagesel_t > 8000) U.pagesel = false;
-	if (U.wcssel && (now_ms() - U.wcssel_t > 8000 || U.screen != SCR_RUN)) U.wcssel = false;
 	if (U.wcssel) {                         /* the WCS menu: G54-G59 - only those in the job or the G-code open (user 2026-11-02) */
 		for (int i = 0; i < NWCS; i++) {
 			static const char *const nm[NWCS] = { "G54", "G55", "G56", "G57", "G58", "G59" };
@@ -304,7 +279,6 @@ void ui_render(fb_t *fb)
 		sk[6] = (sk_t){ "Close", "" };
 	}
 	sk[6] = (sk_t){ "Page R", U.shift ? "last screen" : "screens" };
-	if (U.homesel && (now_ms() - U.homesel_t > 8000 || ctl_busy())) U.homesel = false;
 	if (U.homesel) {                        /* the Home menu (user 2026-11-02): All, X, Y, Z, A, -, return */
 		sk[0] = (sk_t){ "All", HOME_ORDERS[SET.home_order] };
 		for (int a = 0; a < NAXES; a++) {
@@ -335,6 +309,68 @@ void ui_render(fb_t *fb)
 	}
 	if (C.m == M_OFF) sk[2] = (sk_t){ "Reset", "drives ON" };
 	if (C.m == M_ESTOP) sk[2] = (sk_t){ "Reset", "release E-stop" };
+}
+
+void ui_render(fb_t *fb)
+{
+	sk_t sk[7];
+	memset(sk, 0, sizeof sk);
+	gfx_noclip(fb);
+	STALL_WATCH("render:bg", { gfx_vgrad(fb, 0, 0, SCR_W, 140, COL_BG0, COL_BG1);
+	gfx_fill(fb, 0, 140, SCR_W, SCR_H - 140, COL_BG1); });
+	if (ui_yield) STALL_WATCH("render:yield", ui_yield());   /* the long draws outside the toolpath yield too (2026-10-31) */
+	if (C.m == M_RUN && U.screen == SCR_JOG) U.screen = SCR_RUN;   /* started remotely while on Jog */
+	run_follow();
+	if (U.screen == SCR_RUN && U.pane[SCR_RUN] % 3 == 2 && !run_jog_allowed()) { U.pane[SCR_RUN] = 0; U.rjmode = 0; }   /* a program started: back to the toolpath */
+	static uint32_t load_seen;                            /* a program loaded (panel, API, Files): */
+	if (C.load_seq != load_seen) {                       /* the Run page back on the toolpath (owner 2026-11-08) */
+		load_seen = C.load_seq;
+		if (U.pane[SCR_RUN] % 3 == 2) { U.pane[SCR_RUN] = 0; U.rjmode = 0; }
+	}
+	run_probe_poll();
+	/* CPU saver ends on an E-stop or a limit: the operator needs to see where the tool is
+	 * (user requirement). It stays on ISO until changed again with F4. */
+	static mstate_t last_m;
+	if (C.m != last_m && (C.m == M_ESTOP || C.m == M_LIMIT) && U.view.saver) {
+		U.view.saver = false; U.view.iso = true;
+		ctl_toast(false, "G-code view off - showing the isometric view");
+	}
+	last_m = C.m;
+	gfx_clip(fb, 0, BODY_Y + ui_banner_h(), CONTENT_W, SCR_H - SK_H);
+	switch (U.screen) {
+	case SCR_RUN: STALL_WATCH("render:run", run_render(fb)); break;
+	case SCR_JOG: jog_render(fb); break;
+	case SCR_FILES: files_render(fb); break;
+	case SCR_WORK: work_render(fb); break;
+	case SCR_TOOLS: tools_render(fb); break;
+	case SCR_SETTINGS: set_render(fb); break;
+	case SCR_MACROS: macros_render(fb); break;
+	case SCR_IO: io_render(fb); break;
+	case SCR_CUSTOM: custom_render(fb); break;
+	default: break;
+	}
+	gfx_noclip(fb);
+	if (ui_yield) ui_yield();
+	if (U.pagesel && now_ms() - U.pagesel_t > 8000) U.pagesel = false;
+	if (U.wcssel && (now_ms() - U.wcssel_t > 8000 || U.screen != SCR_RUN)) U.wcssel = false;
+	if (U.homesel && (now_ms() - U.homesel_t > 8000 || ctl_busy())) U.homesel = false;
+	/* Shift colours a key only when it changes it (owner 2026-12-09): the keys are worked out
+	 * without Shift first, and whatever reads differently with it is marked */
+	uint8_t alt = 0;
+	if (U.shift) {
+		sk_t base[7];
+		char bl[7][64], bs[7][64];
+		memset(base, 0, sizeof base);
+		U.shift = false; soft_keys(base); U.shift = true;
+		for (int i = 0; i < 7; i++) {                       /* copied: the labels live in static buffers */
+			snprintf(bl[i], sizeof bl[i], "%s", base[i].label ? base[i].label : "");
+			snprintf(bs[i], sizeof bs[i], "%s", base[i].sub ? base[i].sub : "");
+		}
+		soft_keys(sk);
+		for (int i = 0; i < 7; i++)
+			if (sk[i].label && (strcmp(sk[i].label, bl[i]) || strcmp(sk[i].sub ? sk[i].sub : "", bs[i]))) alt |= (uint8_t)(1u << i);
+	} else soft_keys(sk);
+	ui_sk_alt = alt;
 	memcpy(ui_sk_shown, sk, sizeof ui_sk_shown);
 	ui_frame(fb, sk);
 	ui_editor_render(fb);
