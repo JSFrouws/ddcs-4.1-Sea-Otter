@@ -56,6 +56,7 @@ Remote access with a password: [ssh-setup.md](ssh-setup.md).
   menu; the F1-F5 keys in the probe list, where only F6 does something. A menu whose every
   entry would be refused (Home with the drives off, the WCS menu while a program runs) does
   not open: its key is greyed out and says why.
+- **A key without a label** (a dash) does nothing at all, in every state.
 - **An orange key** (soft key or side button) means its mode or menu is active, for
   example Zero axis or Probe·Macro on the Run page, the screen menu on Page R, or Shift.
   Machine states such as the spindle or an output keep their on/off line instead.
@@ -695,7 +696,20 @@ the pendant alone can do everything.
 - Values marked **idle only** (machine settings) can't change while anything moves.
 - **F5 Hint** shows a few sentences on what the focused setting does, in a box on the
   right (it moves out of the way of the focused row). F5 again hides it.
-- **F2** restores this machine's original values. **F4** exports the settings to USB.
+- **F1 Save** writes the settings, the work offsets and tools to disk (changes are saved by
+  themselves as well). The key always reads *Save*: greyed out and refused while a program
+  runs or the machine moves, working while idle and on hold. On this screen F1 is never
+  Start: to continue a paused program go back to the Run screen (Mode).
+- **F2 does nothing** on this screen while nothing moves (it is Pause while something does).
+- **F4** exports the settings to USB.
+- **Factory defaults: Shift + F4**, only while the machine is idle. It resets **every**
+  setting (steps per mm, axis outputs, limits, homing, inputs, spindle, network), so the
+  machine has to be set up again afterwards. A box asks first: **Enter** = yes, Cancel or any
+  other key = no, and it goes away by itself after 30 s or when the screen is left. Before
+  anything is reset, the settings as they are go into a file next to the settings file,
+  named after it with `.before-defaults-` and the date and time; the message names it. To go
+  back, copy that file over the settings file (network share or SSH) and restart. There is no
+  reset of a single setting; a single value is changed by editing it.
 
 Useful ones: *Display › Default toolpath view* (2D / ISO / G-code view) ·
 *G-code* (§ 10: G4 P in seconds or ms, G43 tool length, G41/G42, block delete) ·

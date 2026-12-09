@@ -227,6 +227,8 @@ static void toggle_mode(void)
 	ui_goto(U.screen == SCR_JOG ? SCR_RUN : SCR_JOG);
 }
 
+static void soft_keys(sk_t sk[7]);
+
 static void key_do(pkey_t k)
 {
 	U.dirty = true;
@@ -241,6 +243,7 @@ static void key_do(pkey_t k)
 		else { U.shift = false; ui_editor_key(k, sh); }
 		return;
 	}
+	if (set_ask_key(k)) return;                         /* "reset ALL settings?": Enter or not */
 	if (!U.pagesel && !U.wcssel && !U.homesel && custom_owns(k)) { U.shift = false; custom_key(k, false); return; }
 	if (k == K_SHIFT) { U.shift = !U.shift; C.touch_axis = -1; return; }
 	U.shift = false;
@@ -249,6 +252,14 @@ static void key_do(pkey_t k)
 	bool jogpane = (U.screen == SCR_JOG && ui_pane() == 0) || (run_jog_pane() && (U.rjmode == 0 || U.rjmode == 3));   /* the arrows jog there */
 	if (motion_jogging(&C.mo) && !(jogpane && !sh && jog_is_jog_key(k))) motion_jog_cont(&C.mo, -1, 0);
 	if (!(sh && U.screen == SCR_JOG) && !(run_jog_pane() && U.rjmode == 1 && jog_is_jog_key(k))) C.touch_axis = -1;   /* zero axis: the same key twice */
+	/* A soft key that shows nothing does nothing (owner 2026-12-10: F1 on Settings was drawn
+	 * blank while a program ran and still saved). The keys are worked out exactly as drawn */
+	if (k >= K_F1 && k <= K_F7) {
+		sk_t sk[7];
+		memset(sk, 0, sizeof sk);
+		U.shift = sh; soft_keys(sk); U.shift = false;
+		if (!sk[k - K_F1].label) return;
+	}
 	if (k != K_F3) C.rewind_ask = 0;                   /* "back to line 1?" waits for Reset only */
 	bool ps = U.pagesel, ws = U.wcssel, hs = U.homesel;
 	U.pagesel = false; U.wcssel = false; U.homesel = false;   /* the menus close on any key */
@@ -268,7 +279,8 @@ static void key_do(pkey_t k)
 	else if (k == K_F3 && run_reset_locked()) ctl_toast(true, "Pause first (F2)");
 	else if (k == K_F3 && run_reset_rewinds()) run_rewind_press();
 	else if (k == K_F3 && (busy || C.m == M_LIMIT || C.macro_on || C.m == M_TOOL)) act(C_STOP, NULL, SRC_PANEL);
-	else if (k == K_F1 && C.m == M_HOLD) act(C_START, NULL, SRC_PANEL);         /* on hold: Start resumes, any screen */
+	/* on hold: Start resumes, on any screen but Settings, where F1 is always Save */
+	else if (k == K_F1 && C.m == M_HOLD && !(U.screen == SCR_SETTINGS && !ps)) act(C_START, NULL, SRC_PANEL);
 	else if (ps && k >= K_F1 && k <= K_F6) ui_goto(PAGE_KEYS[k - K_F1]);
 	else if (ws && k >= K_F1 && k <= K_F6) {           /* the WCS menu: F1-F6 = G54-G59 */
 		if (ui_wcs_why()) ctl_toast(true, "%s", ui_wcs_why());
@@ -355,14 +367,19 @@ static void soft_keys(sk_t sk[7])
 		sk[6] = (sk_t){ "Page R", "close · Mode: moves", 0, 1 };
 	}
 	if (C.m == M_TOOL) sk[2] = (sk_t){ "Reset", "stop program" };
+	/* F3 is Reset on every screen at a limit or with a macro armed: the key says so */
+	if (U.screen != SCR_RUN && !U.pagesel && !U.wcssel && !U.homesel && (C.m == M_LIMIT || (C.macro_on && C.m == M_IDLE)))
+		sk[2] = (sk_t){ "Reset", C.m == M_LIMIT ? "stop" : "cancel macro" };
+	bool save = U.screen == SCR_SETTINGS && !U.pagesel;   /* F1 there is Save in every state */
 	if (ctl_busy()) {                       /* while anything moves, F2/F3 are Pause/Reset everywhere */
 		if (C.m == M_HOLD) sk[1] = (sk_t){ "Stop", C.hold_move ? "end the move" : "end the run" };
 		else sk[1] = (sk_t){ "Pause", C.m == M_RUN || C.m == M_MOVE ? "feed hold" : C.m == M_HOMING ? "ends homing" : "ends probing" };
 		if (run_reset_locked()) sk[2] = (sk_t){ "Reset", "pause first", 0, SK_OFF };
 		else if (run_reset_rewinds()) sk[2] = (sk_t){ "Reset", run_rewind_asking() ? "again = line 1" : "to line 1 (asks)" };
 		else sk[2] = (sk_t){ "Reset", "stop" };
-		if (U.screen != SCR_RUN && !U.pagesel) sk[0] = (sk_t){ NULL, NULL };
-		if (C.m == M_HOLD) sk[0] = (sk_t){ "Start", "resume", 0, ui_sk_can(C_START, NULL) };
+		if (U.screen != SCR_RUN && !U.pagesel && !save) sk[0] = (sk_t){ NULL, NULL };
+		if (save) { /* stays Save */ }
+		else if (C.m == M_HOLD) sk[0] = (sk_t){ "Start", "resume", 0, ui_sk_can(C_START, NULL) };
 		/* Start and Pause show which one can be pressed (owner 2026-12-09): while it moves Start
 		 * is greyed out; the Run page greys Pause out while nothing does (run_sk) */
 		else if (U.screen == SCR_RUN && !U.pagesel && !U.wcssel && !U.homesel) sk[0].on = SK_OFF;
@@ -381,6 +398,7 @@ void ui_render(fb_t *fb)
 	if (ui_yield) STALL_WATCH("render:yield", ui_yield());   /* the long draws outside the toolpath yield too (2026-10-31) */
 	if (C.m == M_RUN && U.screen == SCR_JOG) U.screen = SCR_RUN;   /* started remotely while on Jog */
 	run_follow();
+	set_asking();                                         /* the question goes when the screen does */
 	if (U.screen == SCR_RUN && U.pane[SCR_RUN] % 3 == 2 && !run_jog_allowed()) { U.pane[SCR_RUN] = 0; U.rjmode = 0; }   /* a program started: back to the toolpath */
 	static uint32_t load_seen;                            /* a program loaded (panel, API, Files): */
 	if (C.load_seq != load_seen) {                       /* the Run page back on the toolpath (owner 2026-11-08) */

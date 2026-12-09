@@ -2,6 +2,7 @@
  * "I/O & diagnostics" shows the live inputs, pendant bits, outputs and FPGA version. */
 #include <stdio.h>
 #include <string.h>
+#include <time.h>
 #include "ui.h"
 
 /* Inline edit (on/off, choice lists, integers < 100): same flow as the digit editor -
@@ -42,6 +43,63 @@ static const char *inapplicable(const setting_desc_t *d)
 }
 
 static bool show_hint;                             /* F5: the hint for the focused setting */
+
+/* ---- factory defaults ----
+ * Owner 2026-12-10: F2 here was "Defaults" and reset EVERY setting on one press, on the key
+ * that is Pause everywhere else (steps/mm, outputs, limits, E-stop input: all gone, homing
+ * then stalled an axis). Now: Shift + F4, only while the machine is idle, then a question
+ * that takes every key (Enter = yes, anything else = no), and the settings as they were go
+ * into a dated file next to the settings file first. */
+static uint64_t def_ask;                           /* the question is up since (0 = not) */
+#define DEF_ASK_MS 30000
+
+static const char *defaults_why(void)
+{
+	if (can(C_EDIT_SETTING, NULL, SRC_PANEL) || !motion_idle(&C.mo) || C.macro_on || C.countdown)
+		return "Factory defaults only while the machine is idle";
+	return NULL;
+}
+
+bool set_asking(void)
+{
+	if (def_ask && (U.screen != SCR_SETTINGS || now_ms() - def_ask > DEF_ASK_MS || defaults_why())) def_ask = 0;
+	return def_ask != 0;
+}
+
+static void defaults_now(void)
+{
+	char bak[400];
+	time_t t = time(NULL);
+	struct tm tm;
+	localtime_r(&t, &tm);
+	snprintf(bak, sizeof bak, "%.300s.before-defaults-%04d%02d%02d-%02d%02d%02d", C.cfg_path,
+		tm.tm_year + 1900, tm.tm_mon + 1, tm.tm_mday, tm.tm_hour, tm.tm_min, tm.tm_sec);
+	if (settings_save(bak)) { ctl_toast(true, "Could not write the backup file - the settings stay as they are"); return; }
+	settings_defaults(&SET); ctl_apply_axis_config(); settings_save(C.cfg_path);
+	const char *base = strrchr(bak, '/');
+	ctl_toast(false, "ALL settings are factory defaults now. The old ones are kept in %.90s", base ? base + 1 : bak);
+	C.msg_ms = 20000;
+}
+
+/* true: the key was the question's. Not while the machine does something: then the keys are
+ * the machine's (Pause, Reset) and the question is gone */
+bool set_ask_key(pkey_t k)
+{
+	if (!set_asking()) return false;
+	def_ask = 0; U.shift = false; U.dirty = true;
+	if (k == K_ENTER) defaults_now();
+	else ctl_toast(false, "Nothing reset - the settings stay as they are");
+	return true;
+}
+
+/* F1 Save writes the settings, the work offsets / tools and the position file as they are in
+ * memory: safe on hold, refused while anything moves */
+static const char *save_why(void)
+{
+	if (C.m == M_RUN) return "Saving is not possible while a program runs - Pause first";
+	if (ctl_busy() && C.m != M_HOLD) return "Saving is not possible while the machine moves";
+	return NULL;
+}
 
 /* text wrapped into lines of at most w pixels; returns the number of lines drawn */
 static int wrap(fb_t *fb, const font_t *f, int x, int y, int w, int lh, uint16_t c, const char *s, int maxl)
@@ -183,12 +241,23 @@ void set_render(fb_t *fb)
 		wrap(fb, &font_12, vx + 12, bot - 60, vw - 24, 16, SET.api ? COL_DIM : COL_AMBER, SET.api
 			? "Reading (status, offsets, tools, programs) and Pause / Stop are always allowed. These switches can only be changed here, never over the API."
 			: "The API is OFF: nothing on the network can read or control this machine. Switch it on above, then pick what it may do.", 2);
-	gfx_text_fit(fb, &font_12, vx + 12, bot - 24, vw - 24, COL_DIM2, "Changes apply at once and are saved; F2 restores this machine's original values.");
+	gfx_text_fit(fb, &font_12, vx + 12, bot - 24, vw - 24, COL_DIM2, "Changes apply at once and are saved. Shift + F4 resets ALL settings to the factory defaults (it asks first).");
+	if (set_asking()) {                                 /* over everything: what Enter will do */
+		int bw = 640, bh = 190, bx = (CONTENT_W - bw) / 2, by = top + (h - bh) / 2;
+		gfx_fill(fb, bx, by, bw, bh, RGB(0x3a, 0x2c, 0x10));
+		gfx_rect(fb, bx, by, bw, bh, COL_AMBER); gfx_rect(fb, bx + 1, by + 1, bw - 2, bh - 2, COL_AMBER);
+		gfx_text_c(fb, &font_20, bx + bw / 2, by + 16, COL_AMBER, "Reset ALL settings to the factory defaults?");
+		gfx_text_c(fb, &font_14, bx + bw / 2, by + 56, COL_TXT, "Every group: steps per mm, speeds, axis outputs, limits, homing, inputs, spindle, network.");
+		gfx_text_c(fb, &font_14, bx + bw / 2, by + 78, COL_TXT, "The machine will not move correctly until they are set up again.");
+		gfx_text_c(fb, &font_14, bx + bw / 2, by + 104, COL_DIM, "The settings as they are now are kept in a dated file next to the settings file.");
+		gfx_text_c(fb, &font_16, bx + bw / 2, by + 146, COL_TXT, "ENTER = yes, reset everything   ·   CANCEL or any other key = no");
+	}
 }
 
 void set_sk(sk_t sk[7])
 {
-	sk[0] = (sk_t){ "Save", "" };
+	if (set_asking()) return;                           /* the question: no soft key does anything */
+	sk[0] = (sk_t){ "Save", "", 0, save_why() ? SK_OFF : 0 };
 	/* Edit: nothing to edit in the category list, on a value that is not used, or on a machine
 	 * setting while the machine is not idle */
 	uint8_t ed = 0;
@@ -198,9 +267,9 @@ void set_sk(sk_t sk[7])
 		int n = group_items(it, 64);
 		if (U.item >= 0 && U.item < n && (inapplicable(it[U.item]) || (it[U.item]->machine && can(C_EDIT_SETTING, NULL, SRC_PANEL)))) ed = SK_OFF;
 	}
-	sk[1] = (sk_t){ "Defaults", "machine", 0, ctl_busy() ? SK_OFF : 0 };
 	sk[2] = (sk_t){ "Edit", inl.on ? "accept" : "value", 0, inl.on ? 1 : ed };
 	sk[3] = (sk_t){ "Export", "to USB" };
+	if (U.shift) sk[3] = (sk_t){ "Factory", "reset ALL (asks)", 0, defaults_why() ? SK_OFF : 0 };
 	sk[4] = (sk_t){ "Hint", show_hint ? "hide" : "show", 0, show_hint };
 	sk[5] = (sk_t){ "I/O", "live overview" };
 }
@@ -224,13 +293,18 @@ static void changed(const setting_desc_t *d)
 
 void set_key(pkey_t k, bool sh)
 {
-	if (k == K_F1) { ctl_save(); ctl_toast(false, "Settings saved"); return; }
+	if (k == K_F1) {
+		if (save_why()) { ctl_toast(true, "%s", save_why()); return; }
+		ctl_save(); ctl_toast(false, "Settings saved"); return;
+	}
 	if (k == K_F6) { inl.on = false; ui_goto(SCR_IO); return; }
 	if (k == K_F5) { show_hint = !show_hint; return; }
-	if (k == K_F2) {
-		if (ctl_busy()) { ctl_toast(true, "Restore defaults when idle"); return; }
-		settings_defaults(&SET); ctl_apply_axis_config(); settings_save(C.cfg_path);
-		ctl_toast(false, "Restored this machine's original settings"); return;
+	if (k == K_F2) return;                              /* nothing: it was Defaults, on the Pause key */
+	if (sh && k == K_F4) {                              /* factory defaults: asks, see above */
+		if (defaults_why()) { ctl_toast(true, "%s", defaults_why()); return; }
+		inl.on = false;
+		def_ask = now_ms();
+		return;
 	}
 	if (k == K_F4) {
 		int ok = settings_save("/udisk-sda1/pandora-settings.cfg") == 0 || settings_save("/udisk-sda/pandora-settings.cfg") == 0;
