@@ -416,6 +416,17 @@ coolant) and approaches it: Z up, XY across, then down.
   counts as done. Parts before the picked one have that whole tool section done. The picked part
   is done up to the line, and later parts only up to the section's start. Drawing N parts
   costs N times the drawing time on a redraw (the G-code view avoids it).
+- **Large programs are drawn in the background.** The picture of the path is built a few
+  thousand points per frame (4000), off screen, and shown when it is complete; the keys,
+  the DRO and the listing go on meanwhile. Until then the picture from before stays - after
+  moving the cursor up in the listing its orange part reaches a little too far for a moment,
+  after a zoom or pan the path is still the old size for a moment while the tool marker
+  already sits at its new place. Whatever changes the picture during that time starts it
+  again, so with a key held down the new picture comes once the key is released. A newly
+  loaded program first shows the empty pane with the grid and the stock box, and the path
+  grows into it. Moving the cursor down, lines getting done during a run and a Tab between
+  the panes need no new picture. The small preview on the Files page is drawn the same way.
+  A program of a few thousand lines is complete in its first frame, as before.
 - **After a restart or a power cut** the program comes back loaded, with the resume point
   near where it was. While a program runs, Sea Otter saves its line once a minute, so the
   resume point can be up to a minute behind. Check the line before you press Start. It never starts

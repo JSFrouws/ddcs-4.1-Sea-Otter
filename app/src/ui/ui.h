@@ -97,6 +97,11 @@ void ui_editor_key(pkey_t k, bool shift);
 void ui_editor_turn(int n);
 void ui_editor_render(fb_t *fb);
 void ui_view_render(fb_t *fb, int x, int y, int w, int h, bool mini);
+extern int ui_view_slice;            /* path vertices drawn per frame while a toolpath picture is built */
+extern int ui_view_builds, ui_view_slices;   /* counters: builds started, slices drawn */
+void ui_view_invalidate(void);       /* the cached picture and a build under way are dropped */
+bool ui_view_building(void);         /* a picture is being built in the background */
+extern bool ui_view_pending;         /* this frame left it unfinished */
 bool ui_view_key(pkey_t k);
 void ui_scan_files(void);
 void ui_files_path(char *out, size_t n, const char *name);   /* source root / folder / name */

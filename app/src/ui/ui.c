@@ -500,7 +500,9 @@ void ui_render(fb_t *fb)
 	ui_frame(fb, sk);
 	ui_editor_render(fb);
 	run_goto_list(fb);
-	U.dirty = false;
+	/* a toolpath picture still being built: the next frame draws its next slice */
+	U.dirty = ui_view_pending;
+	ui_view_pending = false;
 }
 
 uint8_t ui_leds(void)

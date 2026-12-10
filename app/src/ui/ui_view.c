@@ -85,8 +85,24 @@ void ui_view_place(const pv_t *v, int part, double o[3])
 
 /* The toolpath is drawn once into a cache (the panel background + stock + triad + path) and
  * blitted every frame; while running only the segments that became "done" since the last
- * frame are painted on. Measured on the unit: a 64 000-line program took 312 ms per frame
- * to draw from scratch. Anything that changes the picture rebuilds the cache. */
+ * frame are painted on. Measured on the unit: a 64 000-line program took 312 ms to draw from
+ * scratch, 0.5 s for 66 000 lines - with the screen and the keys waiting for it.
+ *
+ * So the picture is BUILT IN SLICES (owner 2026-12-10), off screen: at most ui_view_slice
+ * path vertices per frame go into a second buffer, the old picture stays on the screen
+ * meanwhile, and when the new one is complete the two swap. A small program is complete in
+ * its first slice, i.e. in the frame that asked for it, as before. Anything that changes the
+ * picture while it is being built starts the build again. The tool marker and the picked
+ * point are drawn on top every frame and are never part of either buffer. */
+
+/* Path vertices drawn per frame. The unit draws about 130-200 vertices per millisecond
+ * (64 000 in 312 ms, 66 000 in 500 ms), so 4000 is 20-30 ms a frame; the grid, the stock
+ * box and two blits of the pane come on top once per build. Each vertex of each JOB part
+ * counts. Not measured on the unit: scale it there if a frame is still too long. */
+#define VIEW_SLICE 4000
+int ui_view_slice = VIEW_SLICE;          /* tests set it very high for a picture drawn in one go */
+int ui_view_builds, ui_view_slices;      /* counters (tests): builds started, slices drawn */
+
 static struct {
 	uint16_t *px;
 	int x0, y0, x1, y1;                  /* cached rect (clipped) */
@@ -98,62 +114,107 @@ static struct {
 	bool valid;
 } vc;
 
-static void cache_io(fb_t *fb, bool save)
+/* the picture being built: what it is for (as vc), what the colouring read when it began -
+ * every slice uses these, not the machine as it is some frames later - and where it is */
+static struct {
+	uint16_t *px;
+	bool on;
+	int x0, y0, x1, y1;
+	double key[19];
+	bool done_mode;
+	int cur, pick, focus, seg;
+	bool running, tool;                  /* C.m was RUN / HOLD; was TOOL */
+	int line, from, work_done;           /* ctl_cur_line(), C.run_from, C.work_done */
+	int k, i, lx, ly;                    /* next: JOB part k, vertex i, the last point drawn */
+} vb;
+
+bool ui_view_pending;                    /* set by a frame that left a build unfinished: draw another */
+bool ui_view_building(void) { return vb.on; }
+
+static void rect_io(fb_t *fb, uint16_t *px, int x0, int y0, int x1, int y1, bool save)
 {
-	for (int yy = vc.y0; yy < vc.y1; yy++) {
-		uint16_t *f = fb->px + yy * fb->w + vc.x0, *c = vc.px + (yy - vc.y0) * (vc.x1 - vc.x0);
-		if (save) memcpy(c, f, (size_t)(vc.x1 - vc.x0) * 2); else memcpy(f, c, (size_t)(vc.x1 - vc.x0) * 2);
+	for (int yy = y0; yy < y1; yy++) {
+		uint16_t *f = fb->px + yy * fb->w + x0, *c = px + (yy - y0) * (x1 - x0);
+		if (save) memcpy(c, f, (size_t)(x1 - x0) * 2); else memcpy(f, c, (size_t)(x1 - x0) * 2);
 	}
 }
 
-void ui_view_invalidate(void) { vc.valid = false; }
+static void cache_io(fb_t *fb, bool save) { rect_io(fb, vc.px, vc.x0, vc.y0, vc.x1, vc.y1, save); }
 
-static void draw_view(fb_t *fb, int x, int y, int w, int h, bool mini);
+void ui_view_invalidate(void) { vc.valid = false; vb.on = false; }
+
+static void draw_static(fb_t *fb, int x, int y, int w, int h, bool mini);
+static bool draw_path(fb_t *fb, int x, int y, int w, int h, bool mini, int budget);
 
 void ui_view_render(fb_t *fb, int x, int y, int w, int h, bool mini)
 {
-	if (U.view.saver && !mini) { draw_view(fb, x, y, w, h, mini); return; }
+	if (U.view.saver && !mini) { draw_static(fb, x, y, w, h, mini); return; }
 	int sx0 = fb->cx0, sy0 = fb->cy0, sx1 = fb->cx1, sy1 = fb->cy1;
 	int x0 = x > sx0 ? x : sx0, y0 = y > sy0 ? y : sy0, x1 = x + w < sx1 ? x + w : sx1, y1 = y + h < sy1 ? y + h : sy1;
 	program_t *pg = &C.prog;
-	bool running = C.m == M_RUN || C.m == M_HOLD;
+	bool running = C.m == M_RUN || C.m == M_HOLD, tool = C.m == M_TOOL;
 	bool done_mode = running || C.work_done >= 0;
 	int cur = done_mode ? ctl_cur_line() : -1;
 	/* every offset: each vertex is placed by its own WCS's, the JOB parts' zeros are drawn too */
 	double jobs = C.prog.code_wcs * 7e5 + WD.active * 1e6 + SET.job_order * 3e5;
 	for (int i = 0; i < NWCS; i++) jobs += (ctl_wcs_in_job(i) ? (i + 1) * 7 : 0) + (i + 1) * (WD.wcs[i].off[0] * 3 + WD.wcs[i].off[1] * 5 + WD.wcs[i].off[2] * 11);
+	/* not the pane focus: its border lies outside this rect, and a Tab cost a full redraw
+	 * (0.5 s on the unit, owner 2026-12-09) */
 	double key[19] = { x0, y0, x1, y1, mini, U.view.iso, U.view.yaw, U.view.pitch, U.view.zoom, U.view.panx, U.view.pany,
-		(double)(uintptr_t)pg->text, pg->npv, pg->loaded, U.screen, 0, jobs, running, running ? C.run_from : -1 };   /* not the pane focus: its border lies outside this rect, and a Tab cost a full redraw (0.5 s on the unit, owner 2026-12-09) */
+		(double)(uintptr_t)pg->text, pg->npv, pg->loaded, U.screen, 0, jobs, running, running ? C.run_from : -1 };
 	if (x1 <= x0 || y1 <= y0) return;
 	if (!vc.px) vc.px = malloc(SCR_W * SCR_H * 2);
+	if (!vb.px) vb.px = malloc(SCR_W * SCR_H * 2);
+	if (!vc.px || !vb.px) return;
 	int pick = ui_pick_line();
 	int jidx[NWCS], nj = job_parts(jidx);
 	bool multi = nj >= 2 && !mini;
 	int focus = multi ? job_focus(jidx, nj) : -1;
 	/* scrolling down only paints more orange onto the cache; scrolling up redraws it. With
 	 * several parts the pick and the part redraw it (each part is coloured differently) */
-	bool same = vc.px && vc.valid && !memcmp(key, vc.key, sizeof key) && vc.done_mode == done_mode && cur >= vc.cur && pick >= vc.pick
+	bool same = vc.valid && !memcmp(key, vc.key, sizeof key) && vc.done_mode == done_mode && cur >= vc.cur && pick >= vc.pick
 		&& (!multi || (vc.focus == focus && vc.seg == C.job_seg && (running || vc.pick == pick)));
-	/* Scrolling up in the listing needs the whole picture again - half a second on the unit for
-	 * a large program, per line (owner 2026-12-09: "crawling up the G-code lines"). So while
-	 * the cursor is still moving the old picture stays (its orange a little too far), and the
-	 * redraw comes once the cursor has rested. Nothing else is put off. */
-	static int last_pick = -1;
-	static uint64_t pick_t;
-	if (pick != last_pick) { last_pick = pick; pick_t = now_ms(); }
-	bool only_pick = !same && vc.px && vc.valid && !memcmp(key, vc.key, sizeof key) && vc.done_mode == done_mode && cur >= vc.cur
-		&& !multi && pick < vc.pick && pick >= 0;
-	if (only_pick && now_ms() - pick_t < 300) same = true;
+	if (same) vb.on = false;                             /* what is shown is right: nothing to build */
+	else {
+		/* the build under way is still for this picture? The same test as for the cache: lines
+		 * done or picked since it began are painted on after the swap, as on any other frame */
+		bool fits = vb.on && !memcmp(key, vb.key, sizeof key) && vb.done_mode == done_mode && cur >= vb.cur && pick >= vb.pick
+			&& vb.tool == tool && (running || tool || vb.work_done == C.work_done)   /* read only when stopped */
+			&& (!multi || (vb.focus == focus && vb.seg == C.job_seg && (running || vb.pick == pick)));
+		fb_t wf = *fb;                                   /* the same screen, other pixels */
+		wf.px = vb.px;
+		if (!fits) {                                     /* (re)start: the pane as the caller drew it, then what never takes long */
+			vb.on = true; vb.x0 = x0; vb.y0 = y0; vb.x1 = x1; vb.y1 = y1;
+			memcpy(vb.key, key, sizeof key); vb.done_mode = done_mode; vb.cur = cur; vb.pick = pick; vb.focus = focus; vb.seg = C.job_seg;
+			vb.running = running; vb.tool = tool; vb.line = ctl_cur_line(); vb.from = C.run_from; vb.work_done = C.work_done;
+			vb.k = 0; vb.i = 0; vb.lx = vb.ly = 0;
+			for (int yy = y0; yy < y1; yy++) memcpy(vb.px + yy * fb->w + x0, fb->px + yy * fb->w + x0, (size_t)(x1 - x0) * 2);
+			STALL_WATCH("view:static", draw_static(&wf, x, y, w, h, mini));
+			ui_view_builds++;
+		}
+		bool done;
+		STALL_WATCH("view:slice", done = draw_path(&wf, x, y, w, h, mini, ui_view_slice));
+		ui_view_slices++;
+		if (done) {                                      /* complete: it becomes the cache */
+			vc.x0 = x0; vc.y0 = y0; vc.x1 = x1; vc.y1 = y1;
+			rect_io(&wf, vc.px, x0, y0, x1, y1, true);
+			memcpy(vc.key, key, sizeof key); vc.done_mode = done_mode; vc.cur = vb.cur; vc.valid = true;
+			vc.vi = 0;
+			while (vc.vi < pg->npv && pg->pv[vc.vi].line <= vc.cur) vc.vi++;
+			vc.pick = vb.pick; vc.pvi = 0; vc.focus = focus; vc.seg = C.job_seg;
+			while (vc.pvi < pg->npv && pg->pv[vc.pvi].line < vc.pick) vc.pvi++;
+			vb.on = false;
+			same = true;
+		}
+	}
 	if (!same) {
-		STALL_WATCH("view:draw", draw_view(fb, x, y, w, h, mini));   /* full draw, without the tool marker */
-		if (!vc.px) return;
-		vc.x0 = x0; vc.y0 = y0; vc.x1 = x1; vc.y1 = y1;
-		memcpy(vc.key, key, sizeof key); vc.done_mode = done_mode; vc.cur = cur; vc.valid = true;
-		vc.vi = 0;
-		while (vc.vi < pg->npv && pg->pv[vc.vi].line <= cur) vc.vi++;
-		vc.pick = pick; vc.pvi = 0; vc.focus = focus; vc.seg = C.job_seg;
-		while (vc.pvi < pg->npv && pg->pv[vc.pvi].line < pick) vc.pvi++;
-		STALL_WATCH("view:cache-save", cache_io(fb, true));
+		/* still building. The old picture stays if it is of this program in this pane (another
+		 * view angle, offset or colouring: it is replaced in a moment); a new program or pane
+		 * shows the new one as far as it is - first the empty pane with the stock box */
+		bool old = vc.valid && !memcmp(key, vc.key, 5 * sizeof key[0]) && !memcmp(key + 11, vc.key + 11, 4 * sizeof key[0]);
+		if (old) cache_io(fb, false);
+		else for (int yy = y0; yy < y1; yy++) memcpy(fb->px + yy * fb->w + x0, vb.px + yy * fb->w + x0, (size_t)(x1 - x0) * 2);
+		ui_view_pending = true;                          /* the next frame draws the next slice (ui_render) */
 	} else {
 		STALL_WATCH("view:cache-blit", cache_io(fb, false));
 		if (cur > vc.cur) {                              /* paint the newly done segments */
@@ -341,7 +402,8 @@ static void triad(fb_t *fb, const proj_t *p, double x, double y, double z, int p
 	if (label) gfx_text(fb, &font_12, ax + 4, ay + 2, COL_DIM, label);
 }
 
-static void draw_view(fb_t *fb, int x, int y, int w, int h, bool mini)
+/* everything but the path: grid, bed, stock box, triads. Never long */
+static void draw_static(fb_t *fb, int x, int y, int w, int h, bool mini)
 {
 	if (U.view.saver && !mini) {
 		/* CPU saver: no toolpath, no tool marker - motion gets the CPU. The screen stays on and
@@ -419,31 +481,48 @@ static void draw_view(fb_t *fb, int x, int y, int w, int h, bool mini)
 		char gl[16]; snprintf(gl, sizeof gl, "G%d", 54 + idx[k]);
 		triad(fb, &p, d[k][0], d[k][1], d[k][2], mini ? 8 : 12, false, gl);
 	}
-	/* toolpath */
-	int cur = ctl_cur_line(), lx = 0, ly = 0;
-	bool running = C.m == M_RUN || C.m == M_HOLD;
-	int pick = ui_pick_line(), from = running || C.m == M_TOOL ? C.run_from : 0;
+	gfx_clip(fb, sx0, sy0, sx1, sy1);
+}
+
+/* The path, from where the build stands (vb), at most `budget` vertices of it; true = all of
+ * it is drawn. The colouring reads what vb kept from the frame the build began in */
+static bool draw_path(fb_t *fb, int x, int y, int w, int h, bool mini, int budget)
+{
+	int sx0 = fb->cx0, sy0 = fb->cy0, sx1 = fb->cx1, sy1 = fb->cy1;
+	gfx_clip(fb, x > sx0 ? x : sx0, y > sy0 ? y : sy0, x + w < sx1 ? x + w : sx1, y + h < sy1 ? y + h : sy1);
+	program_t *pg = &C.prog;
+	proj_t p;
+	view_proj(&p, x, y, w, h);
+	int cur = vb.line, lx = vb.lx, ly = vb.ly;
+	bool running = vb.running;
+	int pick = vb.pick, from = running || vb.tool ? vb.from : 0;
 	int jidx[NWCS], njp = job_parts(jidx);
 	bool multi = njp >= 2 && !mini;
-	int focus = multi ? job_focus(jidx, njp) : -1;
-	for (int k = 0; k < (multi ? njp : 1); k++) {        /* each JOB part: its own copy (N x the drawing) */
+	int focus = vb.focus;
+	for (; vb.k < (multi ? njp : 1); vb.k++, vb.i = 0) {   /* each JOB part: its own copy (N x the drawing) */
+	int k = vb.k;
 	int part = multi ? jidx[k] : -1;
 	/* in a job: done / picked below this part's own bound (see part_bound) */
-	int bdone = multi ? (running || C.m == M_TOOL ? part_bound(jidx[k], focus, cur) : C.work_done >= 0 ? part_bound(jidx[k], focus, C.work_done) : -1) : 0;
+	int bdone = multi ? (running || vb.tool ? part_bound(jidx[k], focus, cur) : vb.work_done >= 0 ? part_bound(jidx[k], focus, vb.work_done) : -1) : 0;
 	/* a later part active, no line picked: it is about to start, so the earlier parts have done
 	 * the first tool's work (counted from the first tool change: before it is just the header) */
-	int pk0 = multi && pick < 0 && !running && C.m != M_TOOL && focus != jidx[0] ? (pg->ntc ? pg->tc_line[0] : 0) : pick;
+	int pk0 = multi && pick < 0 && !running && !vb.tool && focus != jidx[0] ? (pg->ntc ? pg->tc_line[0] : 0) : pick;
 	int bpick = multi && pk0 >= 0 ? part_bound(jidx[k], focus, pk0) : pick;
-	for (int i = 0; i < pg->npv; i++) {
-		/* a big program's toolpath takes longer than one 40 ms motion slice to draw:
-		 * let motion run in between (measured: 45-55 ms for a 5000-line 3D program) */
+	for (int i = vb.i; i < pg->npv; i++) {
+		if (budget-- <= 0) {                             /* enough for this frame: go on from here */
+			vb.i = i; vb.lx = lx; vb.ly = ly;
+			gfx_clip(fb, sx0, sy0, sx1, sy1);
+			return false;
+		}
+		/* a slice still takes longer than one 40 ms motion slice may wait: let motion run in
+		 * between (measured: 45-55 ms for a 5000-line 3D program) */
 		if ((i & 511) == 511 && ui_yield) ui_yield();
 		pv_t *v = &pg->pv[i];
 		int sx, sy;
 		double o[3]; ui_view_place(v, part, o);
 		P(&p, o[0], o[1], o[2], &sx, &sy);
 		if (i && (abs(sx - lx) + abs(sy - ly) >= 1 || i == pg->npv - 1)) {
-			bool done = multi ? v->line < bdone : (running || C.work_done >= 0) && v->line <= cur && v->line >= from;
+			bool done = multi ? v->line < bdone : (running || vb.work_done >= 0) && v->line <= cur && v->line >= from;
 			bool pk = v->line < bpick, skip = !multi && v->line < from;
 			uint16_t c = pk ? COL_PICK : skip ? COL_SKIP : done ? COL_TEAL : RGB(0xc2, 0xd6, 0xf0);
 			/* G73 / G83: each peck its own colour, so the depth of every peck reads (user
@@ -458,4 +537,5 @@ static void draw_view(fb_t *fb, int x, int y, int w, int h, bool mini)
 	}
 	}
 	gfx_clip(fb, sx0, sy0, sx1, sy1);
+	return true;
 }
