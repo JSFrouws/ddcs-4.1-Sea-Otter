@@ -42,9 +42,27 @@ Remote access with a password: [ssh-setup.md](ssh-setup.md).
 - **Top right**: active work offset (G54…), `Homed ✓/—`, and the machine **state**
   (READY, RUN, HOLD, TOOL CHANGE, E-STOP, LIMIT, DRIVES OFF, SIMULATE…).
 - **Soft keys F1–F7** along the bottom: their labels change per screen. **F7 is always
-  Page R**: it opens the **screen menu** (below). With **Shift** lit the labels turn amber
-  and show the second functions.
-- **Right strip**: what **Tab**, **Shift** and **Mode** do right now.
+  Page R**: it opens the **screen menu** (below). With **Shift** lit the keys show their second functions; a key turns amber
+  only when Shift changes it (a key that stays the same, such as Pause while something moves,
+  keeps its colour), and the Shift button on the right turns orange.
+- **A greyed-out key** does nothing in the state the machine is in. It stays readable, and
+  pressing it says why. The rule is the same on every screen: a key is greyed out exactly
+  where its press would be refused. Examples: Start while a program runs, with no program
+  loaded or with the drives off; Pause while nothing moves; **F5 TryCut** while a program
+  runs, is paused, waits at a tool change or a remote start counts down; Shift + F5 *Goto
+  line* while a program runs or is paused; Home, Goto 0 and Spindle on the Jog screen with
+  the drives off; the table keys on Work offsets while something moves; Load on Files at a
+  tool change; Reset while the E-stop is pressed; an axis without a home switch in the Home
+  menu; the F1-F5 keys in the probe list, where only F6 does something. A menu whose every
+  entry would be refused (Home with the drives off, the WCS menu while a program runs) does
+  not open: its key is greyed out and says why.
+- **An orange key** (soft key or side button) means its mode or menu is active, for
+  example Zero axis or Probe·Macro on the Run page, the screen menu on Page R, or Shift.
+  Machine states such as the spindle or an output keep their on/off line instead.
+- **Right strip**: what **Tab**, **Shift** and **Mode** do right now. Under Tab it says which
+  pane has the focus, counting the panes Tab reaches at that moment: *pane 1/3* on the Run
+  screen while nothing runs, *pane 1/2* and *2/2* while a program runs or is paused (the jog
+  pane is skipped then).
 - **Toasts** (white box near the bottom): the result of what you just did, or why a key
   was refused. Nothing is refused silently.
 
@@ -61,8 +79,8 @@ Remote access with a password: [ssh-setup.md](ssh-setup.md).
 | **Enter / Select / Modify** | Open / accept / edit the focused item |
 | **Cancel** | Back / discard |
 | **F1 Start** | Start or resume the program |
-| **F2 Pause** | Feed hold on **every** screen while something moves |
-| **F3 Reset** | Stop on **every** screen. Also switches the drives on after DRIVES OFF |
+| **F2 Pause** | Feed hold on **every** screen while something moves. Once the program is on hold the key reads **Stop**: it ends the run and keeps the resume point |
+| **F3 Reset** | Stops a jog, homing, a Goto move, a macro, probing or a tool change on **every** screen. It does **not** stop a running program (the key is greyed out: Pause first); on a paused program it asks *back to line 1?*. Also switches the drives on after DRIVES OFF |
 
 **The screen menu** (Page R, then):
 
@@ -81,7 +99,7 @@ Jog isn't in the menu: **Mode** goes there directly. While something moves, F2 a
 | Jog | Home | **Safe Z** (Z up only) | Drives | Step size back | WCS back | Coolant on/off |
 | Work | | | | **Job: none** (clears every JOB mark) | | |
 
-A running program still pauses with F2 and resets with F3, Shift or not.
+A running program still pauses with F2, Shift or not (F3 Reset does nothing to it: § 3.5).
 
 **Message box.** Someone working remotely can put an instruction on the screen over the
 network (amber box above the soft keys, on whatever screen you are on, headed *MESSAGE FOR
@@ -106,15 +124,18 @@ Every other key works as usual, F2 Pause and F3 Reset included.
    1/100–1/50 turn, **0.05–0.1 mm on a 5 mm screw**. Home again for precision work.
 
 ### 3.2 Load a program
-1. **Page R** → Files. **F3** switches Local / USB. **Y±** picks a file. Only `.nc`,
-   `.ngc`, `.tap`, `.gcode` and `.txt` are listed; **F5 All files** shows everything.
+1. **Page R** → Files. **F3** switches Local / USB. **Y±** picks a file. Folders are listed
+   first (cyan), then the programs: **Select** opens a folder, **Cancel** (or the `..` line)
+   goes back up. Only `.nc`, `.ngc`, `.tap`, `.gcode` and `.txt` files are listed; **F5 All
+   files** shows everything.
 2. **F1 Load** (or Select). The whole file is checked first. The dialect is Fanuc-style
    (most LinuxCNC and Grbl programs read the same), with subprograms, macro variables and
    loops. Codes that change nothing on this machine are **accepted with a warning**
    (amber, on the Files page and in the load message). Only codes that would cut something
    different if ignored, or are unsafe, **refuse the load**: the message gives the line and
    the reason. The full list is in **§ 10 Supported G-code**. A file that does not load leaves
-   the program loaded before it (and its resume point) as it was.
+   the program loaded before it (and its resume point) as it was, and you stay on the Files
+   page; only a program that loads (warnings or not) switches to the Run page.
    A program written in G91 (incremental) moves relative to where it starts: Start after a
    stop, resume-from-line and every part of a multi-part job rebuild it from that start
    (on each part relative to its zero). Before it has run, that is work zero at safe Z,
@@ -122,14 +143,31 @@ Every other key works as usual, F2 Pause and F3 Reset included.
    The Files page then shows the program's box (cutting moves, work coordinates; `-` for an
    axis the program never moves) and whether **every** move, rapids included, stays inside
    the soft limits - the same check Start makes.
+   G53 (with an axis), G28, G29 and G30 move in **machine coordinates**, which only mean
+   something once the machine is homed: a program with them is refused at Start until it is
+   (the message names the line). CAM posts often end with `G53 G0 Z0` - machine Z0 is the Z
+   switch at the top. Simulate runs regardless.
 
 ### 3.3 Zero the workpiece
-1. Jog to the part's edge (Jog: arrow keys; **F4 Step** picks 0.01 / 0.1 / 1 / 10 mm or
-   continuous).
+1. Jog to the part's edge (Jog: arrow keys; **F4 Step** picks 0.01 / 0.1 / **0.5** (the
+   default) / 1 / 10 mm or continuous).
+   - **A press moves one step**, and presses add up: ten quick presses of 0.5 mm make
+     exactly 5 mm, also when you press faster than the axis moves. Reset (F3) stops it and
+     drops what is left.
+   - **The step is made at its own, modest speed**: the step's distance in about 0.3 s
+     (0.2 s + the motion kept queued + a margin; a 0.5 mm step runs at about 1.8 mm/s), never
+     above the jog speed. A press let go within 0.2 s is exactly the step.
+   - **Held on**, the key jogs on continuously without stopping in between (2026-12-09):
+     where the step would begin to brake, the axis keeps the step's speed and speeds up from
+     there, 9 mm/s more every second, up to the jog speed. The speed never drops between
+     the step and the continuous part. Releasing it brakes, at the axis's acceleration.
+   - *Continuous* has no step: the key jogs from the press on a slow ramp (1 mm/s for the
+     first second, then 9 mm/s more every second), for small continuous moves. The step is set only on the Jog page (F4); the Run page's jog pane shows
+     it in its title.
 2. **Shift + the axis key towards the part** sets that axis: with an edge Ø set (Jog setup,
    or Tools › F3) it accounts for the radius (X+ edge → X = −Ø/2). Press the same key again
    to set 0 instead.
-3. Z: touch the top, **Shift + Z−** → Z = 0.
+3. Z: touch the top, **Shift + Z−** → Z = 0. With a probe or touch plate: § 3.3a.
 4. Check with **Goto 0** (Jog F2): Z up to safe height, then XY to 0. A blue banner shows it
    while it moves. **F2 Pause** holds it and **F1 Start** continues it, from any screen.
    **F3 Reset** ends it. **Shift + F2** on Jog is *Safe Z*: Z up only.
@@ -142,21 +180,74 @@ Every other key works as usual, F2 Pause and F3 Reset included.
    one starts (a tool change per tool per part, but every part is done early). The colouring
    in the view and the resume part (Modify) follow the chosen order.
 
+### 3.3a Zero with a probe or touch plate
+Any touch probe or touch plate that switches an input works: a plate with a clip on the
+tool, a 3D probe, or a tool setter. Set it up once in *Settings › Probe*:
+- **Probe input**: the input it is wired to (`-` by default: until then G31 / G38 programs
+  do not load and the probe routines refuse). The I/O screen (Settings, **F6**) shows the
+  input change when you touch the probe.
+- **Probe active when open**: off for a plate or a normally-open probe (active when the
+  contact closes); on for a normally-closed probe (a broken wire then reads as touched).
+- **Search feed** (100 mm/min) and **Second touch feed** (25 mm/min): the routines search,
+  back off by **Back-off** and touch again slowly. **Touch plate thickness**, **Probe tip
+  diameter**, and for edges and corners **out beside the edge** (10 mm) and **down below the
+  top** (5 mm).
+
+**Running a routine:** **Work** page, **F6 Probe** (or **Alt + Modify** on the Run page), **Y±**
+pick, **Select**. The routine is armed like a macro (§ 5): **F1 Start** runs it, **F2** holds,
+**F3 Reset** stops. It sets the **active** work offset (G54–G59) and comes back to where it
+started.
+
+| Routine | Start | Sets |
+|---|---|---|
+| Probe Z - touch plate | tool above the plate (within *Furthest search*) | Z0 = the surface the plate lies on (plate top = plate thickness) |
+| Probe X - left / right edge, Probe Y - front / back edge | **above** the work, within *out beside the edge* of that edge | that axis: 0 = the edge (half the tip added) |
+| Probe corner - front left / front right / back left / back right | above the work, near that corner | X and Y: 0 = the outside corner |
+| Probe bore centre | inside the hole, below its top | X and Y: 0 = the centre of the hole |
+
+Edges and corners go out beside the edge, down, and search back in. If the probe touches on
+the way down (started too far from the edge), the routine stops with a message and changes
+nothing. A search that finds nothing within its distance stops too.
+
+**Accuracy:** the input is read every 10 ms, and the position is the motor counter at that
+moment, so the result is within *feed × 10 ms*: 0.017 mm at 100 mm/min, 0.004 mm at the 25
+mm/min second touch. The probe runs on past the touch by about *feed × 40 ms* (0.07 mm at
+100 mm/min) while it brakes, so the probe or plate must give way that much: keep the
+search feed slow. The routines are ordinary macro files (`macro-probe-*.nc`); copy one into
+your macros folder to change it, or write your own with G38.2 and `#5061`–`#5063` (§ 10).
+A G38.2 on its own only measures; only the routines (or your own G10 L20) set a work zero.
+
+**On screen:** while the probe input reads touched, an amber **PROBE** shows in the top bar on
+every screen. After a program or routine that probed, the end message shows where it
+touched (e.g. "Finished · probe Z-44.387", work coordinates) for 12 s. The Work page's probe
+pane keeps the last result.
+
+**Jogging into it:** with a probe input set, a touch while jogging (keys or wheel, any axis)
+or during Goto 0 / Safe Z stops the motion with "Probe touched - jog stopped". It brakes on the
+jog's ramp, so it runs on by the jog's braking distance (about 2 mm at 1200 mm/min): jog
+slowly near the work. Moving away from a touch is never stopped. A contact that bounces as it
+closes or lifts off (a loose clip, a real probe) counts once: a bounce shorter than 30 ms
+neither stops a jog nor reads as "already touching" at the next probing move.
+
 ### 3.4 Check, then run
 **F5 TryCut** on Run cycles what Start will do:
 
 | Armed | What happens |
 |---|---|
 | **Run** | The real job |
-| **TryCut** | Spindle off; Z goes once to the **clearance level** (work Z0 + Safe Z) and stays there. The machine flies the whole path in the air |
+| **TryCut** | Spindle off; Z goes once to the **clearance level** (work Z0 + Safe Z) and stays there. The machine flies the whole path in the air. The program's M3 / M5 do nothing; **F6 Spindle** switches it by hand, running or paused, and it goes off when the TryCut finishes, is stopped or hits an E-stop |
 | **Simulate** | Nothing moves. The position readout turns **orange**: those coordinates are fictitious. Afterwards the real position is shown again. M0/M1/M6 pauses still stop it, just like a real run |
 
 **F1 Start**. A program started over the network counts down on the panel first
 (default 5 s); **Reset cancels**.
 
+F5 only changes while the machine is idle: while a program runs, is paused or waits at a
+tool change, during homing, a Goto move or probing, and during the countdown of a remote
+start the key is greyed out and a press says why.
+
 ### 3.5 During the run
 - **Overrides**: pendant switch OFF + hold the dead-man + turn the wheel:
-  **X1 = feed**, **X10 = spindle** (2 % per click), **X100 = feed in 10 % steps**.
+  **X1 = feed**, **X10 = spindle** (2 % per click). **X100** changes nothing here.
   Feed and spindle go up to **300 %**. The bars stop at 200 % and the number shows the rest
   in amber. **Rapid follows the feed down** and never goes above 100 %. Its bar is half
   width, so 100 % lines up on all three bars.
@@ -172,9 +263,36 @@ Every other key works as usual, F2 Pause and F3 Reset included.
   simpler model is shown (a little long); for very long programs the exact one follows within
   minutes. *…* means it is still being worked out. The operator's tool changes are not in it;
   *+ N tool changes* is shown below it instead.
-- **In the view pane** (Tab): 2D pans with **X± / Y±** (40 px a press; the keys move the
-  camera, so X+ looks further right and the picture slides left), ISO turns with X± and
-  tilts with Y±; **Cancel / Enter** zoom, **Shift + F4** fits / resets.
+- **Start and Pause show which one can be pressed**: while the program runs **F1 Start** is
+  greyed out (a press only says *Already running*) and **F2 Pause** is lit; while nothing
+  runs Pause is greyed out and Start is lit. On hold both are lit: Start continues, F2 reads
+  Stop.
+- **The listing follows the run**: a start (F1, a start over the network, F1 after a
+  Pause, going on after a tool change) puts the focus on the toolpath pane, and the program
+  listing below it scrolls with the line being run, also when you had just picked a resume
+  line in the Program pane.
+- **The Program pane during a run** (Tab): it opens **following** the running line. **Enter**
+  switches to **browsing**: the listing stops where it is and **Y±** (one line) / **X±** (ten)
+  scroll it, as when idle. **Cancel** goes back to the running line. The line at the bottom
+  of the pane says which one it is in and the key that switches. While the program runs
+  Enter and Cancel only switch this; they never change the resume point. On **Pause** the
+  pane always browses, its cursor on the line the run stopped on.
+- **Browsing survives Pause and Start**: if the Program pane has the focus and its cursor
+  is on another line than the one the run starts or continues from, Start leaves you there,
+  still browsing on that line: after a Pause while browsing, after moving the cursor during
+  the pause, and on a fresh start too. **Cancel** goes back to the running line. With the
+  cursor on the line the run continues from (you did not move it, or you picked that line as
+  the resume point), Start puts the focus back on the toolpath and the listing follows.
+- **Pendant in the Program pane**: while it browses (also on Pause), dead-man held + switch
+  OFF + wheel scrolls the listing (X1 / X10 / X100 = 1 / 10 / 100 lines a click) and changes
+  no override. While it follows, the wheel sets the overrides as on the toolpath pane.
+- **In the view pane** (Tab): **X± / Y±** move the view, in 2D and ISO alike (40 px a press;
+  the keys move the camera, so X+ looks further right and the picture slides left). The ISO
+  view stays at its one angle; it no longer turns or tilts (2026-11-08). **Cancel / Enter**
+  zoom, **Shift + F4** fits / resets.
+- **Peck drilling** (G73 / G83): each peck's feed down has its own colour (yellow, orange,
+  violet, blue, then yellow again), so in the ISO view you see how deep every peck goes. The
+  rapids in and out of the hole are not drawn over them.
 - **The grid is the bed** (since 2026-11-02): it fills the machine's X/Y travel (the soft
   limit box, whether soft limits are switched on or not) seen from the active work zero, and
   stops at the bed's edge, which is drawn. Grid lines pass through work zero. Without a
@@ -215,17 +333,61 @@ Every other key works as usual, F2 Pause and F3 Reset included.
 - **No program loaded**: the listing says so. Enter or Select picks nothing.
 - **M0 / M1**: the machine holds with a message; **F1 Start** continues.
 - **M6** (tool change): see § 3.7.
-- **F2 Pause** = feed hold (F1 resumes). **F3 Reset** stops; the lines done so far are
-  remembered.
+- **F2 Pause** = feed hold. On hold, **F1 Start** continues and F2 has become **Stop**:
+  it ends the run. The machine is idle again, the stopped line is the resume point (§ 3.6),
+  and what a hold blocks is free: picking a resume line, the spindle, jogging.
+- **F3 Reset does not stop a running program** (2026-12-09). While it runs the key is greyed
+  out and a press only says *Pause first (F2)*. A running program is stopped from the panel
+  with **F2 Pause, then F2 Stop**, or with the **E-stop**. On a paused program Reset asks
+  *back to line 1?* at once: a second Reset within 5 s ends the run and goes back to line 1,
+  any other key keeps the hold. Everything else Reset still stops as before: a jog, homing, a
+  Goto move, a macro, probing, a tool change; and it still cancels a start countdown.
+- **F6 Spindle during a run**: in a **TryCut** the key switches the spindle on and off by
+  hand, running or paused. In a real run (and in Simulate) the key is greyed out and refused,
+  running or paused: the program controls the spindle, and a key that could stop it under a
+  cut would break the tool. Pause, then Stop, and the key is free again.
+
+### 3.5a Jogging from the Run page (the jog pane)
+While **no program runs**, **Tab** has a third stop after Toolpath and Program: the
+left panel with the coordinates (it gets the focus frame; its title says *JOG*). Tab skips it
+while a program runs, holds or waits at a tool change, and starting a program leaves it.
+Loading a program, or coming to the Run page from another screen, always opens it on the
+toolpath: the arrows move the machine only after a deliberate Tab. Here:
+- **The arrows jog**: X− X+ Y+ Y−, **Cancel** Z+, **Enter** Z−, **Select** A+, **Modify** A−,
+  as on the Jog page (a press = one step, held = the slow continuous ramp, § 3.3). The step
+  is set on the Jog page (F4). No pendant needed.
+- **F4 Zero axis**: then a direction key sets that axis to **0** here. The **same key
+  again** sets it to minus the direction times the radius of the tool in the spindle (X+
+  twice with a 6 mm tool: X = −3, the tool touching an edge on its + side) and **ends zero
+  mode**. Z and A are always 0. F4 again also ends it; nothing moves. While zero mode is on,
+  the F4 key is orange.
+- **F5 Probe·Macro**: then
+  - **a direction** (X± Y± with the arrows, **Enter** for Z−) probes that way at once (probe
+    feed, as far as *Furthest search distance*, two touches with a slow feed set), backs off to exactly *Back-off* from the touch point (2 mm: entering 0 then reads 2.000),
+    and then **asks the value of the touch point**. Enter sets the active work offset so the
+    touch point has that value; Cancel changes nothing. The value offered: a value on the side
+    the probe came from (X+ probing and −3, or X− probing and +3) is taken as the tool's
+    radius and offered again next time with the right sign; a value on the other side is not,
+    and next time 0 is offered. Z− always offers 0. **Cancel** (Z+) doesn't probe. The
+    probes are built-in macros (§ 5).
+  - **F1 F2 F3 F4 F6** run the macro put on that key (§ 5), straight away. F5 again ends it.
+- **F6 Outputs**: F1-F4 switch OUT1-OUT3 (without the spindle's): one with a function shows
+  it (*Coolant* = the M8 output, *Aux M10*, *Drives* = the drive enable, which can't be
+  switched here), a free one shows *OUT2* and so on. **F6 is always the spindle.** The arrows
+  still jog. F5 ends it. An E-stop or a stop switches the free outputs off.
 
 ### 3.6 Resume after a stop
-**Start continues where the program stopped.** After Reset, an E-stop or a limit, the
+**Start continues where the program stopped.** After Stop (F2 on hold), an E-stop or a limit, the
 stopped line becomes the resume point. Start rebuilds the state there (WCS, F, S, tool,
 coolant) and approaches it: Z up, XY across, then down.
 
 - **Back to the beginning** takes **two** Resets. The first asks *"Go back to the
   BEGINNING (line 1)?"* in an amber banner. A second Reset within 5 s confirms; any other key keeps
-  the line.
+  the line. On a paused program the same two Resets end the run and go back to line 1.
+- **Back to the active line**: stopped, in the Program pane, **Cancel** puts the cursor on
+  the line the next Start begins from: the resume point (where the last run stopped), else
+  line 1. With the cursor already on that line, Cancel clears the resume point (Start then
+  begins at line 1). The line at the bottom of the pane says which of the two Cancel does.
 - **Another line**: Run → **Tab** → Program, pick it (**Y±** one line, **X±** ten), **Select**.
   Or **Shift + F5 Goto line**: type the line number in the digit editor. Beside it, a list
   shows good places to continue from. These are the program's **sections** (comment lines that start a
@@ -268,6 +430,32 @@ coolant) and approaches it: Z up, XY across, then down.
 **F3 Reset** during a tool change stops the program. Its progress is remembered, as with any stop.
 If the tool asked for is already in, nothing happens. Simulate never stops for a tool.
 
+**With a tool setter** (a fixed length sensor on the table; *Settings › Tool change › Tool
+setter* = *Measure every tool change by hand*, off by default). This is how bCNC, CNCjs and
+BitSetter-style setups do it: no tool table, the setter compares the old and new tool.
+1. At the M6 the tool in now is measured first - Z up to *start probing at Z*, across to
+   the setter, down at the seek speed until it switches, then a slow back-off: the length is
+   where it releases. Skipped when this tool was measured since the work Z was last set.
+2. The change itself as above (the tool-change position, if chosen).
+3. **F1 Start** asks, **Start** again measures the new tool, shifts **every** work Z
+   (G54-G59) by the difference, and goes back to the program.
+
+A Z touch-off during the change wins: the setter is skipped for that tool (and the next M6
+measures again). If the setter isn't reached or doesn't release, the change stays in TOOL
+CHANGE with the reason: Start tries again, or touch off by hand. Reset stops a measurement.
+It needs a homed machine and *Probe / tool setter input* (Settings › Homing & limits; a
+normally-open setter = level off), a setter position inside the soft / bench limits, and
+*Settings › G-code › G43* on **Ignore** (with **Apply** the Tools table already sets each
+tool's length; using both would correct it twice).
+It travels to and from the setter at least at the work's safe height, probes only once it
+is really above the setter, and at an M6 waits the spin-up time for the spindle to run down
+first; *Tool length* by hand is refused while the spindle is on. Without them an M6 falls back to by hand, and says why.
+
+*Work › Probe › Tool length (fixed sensor)* (also **Shift + Probe** on Run, and
+`POST /api/v1/probe/tool-length`) measures the tool in now: do it right after zeroing Z,
+and the first M6 only has to measure the new tool. Homing or setting a work Z again
+forgets that measurement.
+
 **Run a tool-change macro**: Sea Otter runs a G-code file instead of stopping, then goes
 back to the program (Z up first, then across, then down). It looks in the macro folders
 (`/local/macros` first, then `/ddcsv4`) for:
@@ -285,7 +473,8 @@ G53 G0 Z{macro.tc_z}
 G53 G0 X{macro.tc_x} Y{macro.tc_y}
 M0 (put in T{tool}, then Start)
 ```
-Without either file, it falls back to changing by hand.
+Without either file, it falls back to changing by hand. A macro that uses machine coordinates
+(G53/G28) is not run before the machine is homed: it changes by hand instead, and says so.
 
 **Ignore M6**: the tool number is noted and the program runs on.
 
@@ -355,7 +544,7 @@ Only when someone switched the drives off (Jog F3, or over the network). The ban
 who. **F3 Reset** on any screen switches them on again.
 
 ## 5. Macros
-Macros are **small G-code files** — nothing is built in. The Macros page lists every macro
+Macros are **small G-code files** (only the five directional probes are built in). The Macros page lists every macro
 file it finds, and you can add, change or remove them yourself.
 
 **Running one:** **Page R** → Macros, **Y±** pick, **Select / Enter / F1**. The macro is
@@ -376,8 +565,17 @@ would leave the soft or bench limits is refused at Start, like a program.
 
 | Folder | What |
 |---|---|
-| `macro-*.nc` in the app folder (`/ddcsv4`) | the package's set; installed and updated with the USB package. The package brings: Safe Z, Go to work zero, Park, Tool change position, Spindle warm-up, Zero all |
+| `macro-*.nc` in the app folder (`/ddcsv4`) | the package's set; installed and updated with the USB package. The package brings: Safe Z, Go to work zero, Park, Tool change position, Spindle warm-up, Zero all, and the probe routines (§ 3.3a) |
 | **`macros`** folder on the **CNCDISK** network share (`/local/macros`) | **your own**: copy `.nc` files there from a PC, no USB stick or restart needed (F4 Rescan on the Macros page) |
+| *built in* | **Probe X+, X−, Y+, Y−, Z−**: one probe move in that direction (two touches with a slow feed set), then back off. They set nothing themselves; the Run page's jog pane (§ 3.5a) asks the value afterwards. Always there, can't be changed or removed (2026-11-08) |
+
+**On a key** (2026-11-08): on the Macros page, **F2 Key** puts the selected macro on the next
+key in turn: F1, F2, F3, F4, F6, then none again (the row says *Run, jog pane: F5 + F1*).
+A key holds one macro; putting another on it replaces the first. On the Run page, in the jog
+pane, **F5** and then that key runs the macro at once. The keys are kept per machine (next to
+the work offsets, `<work data>.keys`). Over the network: `GET macros` shows each macro's key,
+`POST macros/keys` sets them, `macros/file` reads, writes and deletes your own macros
+(docs/api-reference.md).
 
 **Writing one:** plain G-code, with optional header comments on the first lines, and
 `{placeholders}` that are filled in when you press Start:
@@ -404,6 +602,82 @@ G53 G0 Z{macro.park_z}
 *Settings › Macros* holds the values the package's macros use (park and tool-change
 positions, warm-up speed and time); your own macros can use them too.
 
+## 5a. Custom moves
+For a quick job without a G-code program: facing a side, a slot, an outline, a few holes.
+**Page R**, then **Mode** opens *Custom moves*. Left: the top view of the path in work
+coordinates (the mill is the red dot, the start a ring, the selected step amber), and under
+it the side view: Z along the path, with the stock top (Z0) and the safe Z, so the passes
+down show as a staircase. Middle: the steps. Right: the six keys beside the screen, which on
+this screen **add a step after the selected one** (so a step can go in between). Each key has
+one button, in the same place as the key: Tab, Shift and Mode next to the screen, Select,
+Modify and Cancel beside them (the usual side hints are not shown here). The arrow keys have
+a colour in the pictures and the dialog: X+ red, Y+ green, X- violet, Y- yellow.
+
+**Z0 is taken to be the top of the stock**: touch Z off on the stock top before running.
+
+The first three steps are always there. They can be edited but not deleted or moved:
+
+| Step | What | Default |
+|---|---|---|
+| 1 Start | the safe position: X Y (or *the current position*), the safe Z (every move in the air is made at this height), feed, spindle speed (0 = leave off) | X0 Y0 Z5 |
+| 2 Tool | the tool, changed as *Settings › Tool change* says (by hand, macro, or ignore). Tool compensation uses its diameter from the Tools table | T1 |
+| 3 First cut | the Z of the first pass, and the ramp angle going down to it (90 = straight down) | Z-1, 5° |
+
+The keys add:
+
+| Key | Adds | Asks for |
+|---|---|---|
+| Select | Line | direction (an arrow key), length, rapid |
+| Modify | Angled line | an angle (from X+, counter-clockwise) and a length, **or** an end point relative to here, **or** an absolute end point (work coordinates); rapid |
+| Shift | Arc | direction: an arrow key for where it starts going, then an arrow at right angles for the side it turns to; radius, arc angle |
+| Cancel | Drill | here or at X Y; bottom Z, peck (0 = in one go), retract Z between pecks, feed. G83 (G81 without pecks), from the safe Z and back to it. A drill has its own depth; a repeat doesn't step it down |
+| Tab | Tool change | the tool for the steps after it (drill with T2, then mill with T1). Tool compensation then uses this tool's diameter |
+| Mode | Repeat | the first step to repeat (its number; it keeps pointing at that step when steps are added or removed before it), the step down per pass, the final Z, the ramp angle, and for an open path *lift and return*. The row shows it in one line, e.g. "Steps 4-7: to Z-6 in 1 mm passes, ramp 5° along path" |
+
+A rapid line goes up to the safe Z, across, and the next cut goes down again. Every step
+continues from where the one before it ended. **Y±** picks a step, **Enter / F2** edits it,
+**F3** deletes it (a repeat of it goes too), **F5** twice clears steps 4 and on. In the
+dialog: **Y±** row, **Enter** edits a number or toggles, **F1 OK**, **Cancel** discards.
+
+**Going down.** Only the first cut (step 3) and Repeat set the depth. The tool rapids to just
+above what is already cut (0.5 mm above Z0 the first time), then goes down along the shape at
+the ramp angle, never steeper:
+- A **closed** shape (it ends where it began) ramps along its own contour, also around arcs,
+  more than once round if the ramp is longer than the shape. A repeat goes straight on into
+  the next pass, without lifting. After the last pass there is one more full round at the
+  final depth, which takes away what is left of the ramp.
+- An **open** path ramps forward and back over its first part, ending at its start at the new
+  depth, and then runs the whole path. A repeat runs the passes back and forth (pass 2
+  backwards, pass 3 forwards, ...) without lifting. With *lift and return* it goes up to the
+  safe Z after each pass, back to the start and down again, so it always cuts in the same
+  direction. Back and forth needs repeated steps without rapids.
+- At 90° it goes straight down (G1 Z) instead.
+- Repeat's passes go dZ deeper each time and the last one lands exactly on the final Z (Z-1 to
+  Z-3.5 in 1 mm passes: -2, -3, -3.5). The steps after a repeat start at the first cut again.
+- A drill or a tool change can't be inside the repeated steps.
+
+**F4 Tool comp**: off, left or right of the path (seen in the direction of travel), by half the
+diameter of the tool in use (step 2, or the last tool change). The steps themselves are offset;
+no G41/G42 is used, so *Settings › G-code › G41/G42* doesn't matter here. The preview shows the
+tool centre.
+- A **closed** shape is offset all the way round. Lines move sideways and arcs get a radius
+  that is larger or smaller by the tool radius. Where two moves meet, they are lengthened or
+  shortened so the corners meet: a 20 × 20 square cut on the outside with a 6 mm tool runs as a
+  26 × 26 square, and its start point itself is never touched. An outside corner too sharp for
+  that (a spike) is rounded around its tip instead. The ramps follow the offset path.
+- An **open** path is shifted sideways by the radius, its start and end included; its backward
+  passes stay on the same side.
+- The moves between cuts follow the offset: going to the start and going down end on the
+  offset start of the cut after them.
+- Refused, with the step named: an arc on the inside smaller than the tool radius, an inside
+  corner or a move too short for the tool, a tool without a diameter.
+
+**F1 Run** checks the steps and arms them on the Run page like a macro: **Start** runs them,
+**Reset** cancels, and the loaded program is back afterwards. **F6 Save .nc** writes them as
+`custom-moves.nc` in Local (Files), to keep or edit as G-code. The steps themselves are kept
+over a restart (a list from before this layout is converted: its start becomes the first
+three steps, a ramp in is dropped, a repeat's count becomes its final Z).
+
 ## 6. Settings
 **Page R** → Settings. Left: groups, right: values. Quick press / Modify / Enter starts
 editing. On/off, lists and small numbers change in place with Y± (or hold + wheel); larger
@@ -425,7 +699,7 @@ the pendant alone can do everything.
 
 Useful ones: *Display › Default toolpath view* (2D / ISO / G-code view) ·
 *G-code* (§ 10: G4 P in seconds or ms, G43 tool length, G41/G42, block delete) ·
-*Jog & touch-off › Safe Z* · *Homing & limits › Controlled stop* ·
+*Jog & touch-off › Safe Z* · *Homing & limits › Controlled stop* · *Probe* (§ 3.3a) ·
 *API* (below) · *Pendant › Reverse wheel direction* ·
 *Tool change* (§ 3.7: by hand / macro / ignore, where, return speed).
 
@@ -446,7 +720,7 @@ right now, the LEDs and the FPGA position counters. **F6** or **Cancel** goes ba
 | Input | Does |
 |---|---|
 | Wheel, dead-man released | **Moves the focus**: list items, settings, digit cursor, view |
-| Wheel, dead-man held, switch OFF | **Changes** the focused value; while running: overrides |
+| Wheel, dead-man held, switch OFF | **Changes** the focused value; while running: overrides (X1 feed, X10 spindle, X100 nothing; § 3.5), or scrolls the listing when the Program pane browses |
 | Wheel, dead-man held, switch X/Y/Z/4 | **Jogs** that axis 0.001 / 0.01 / 0.1 mm per count (refused while running) |
 | Quick press of the dead-man (switch OFF) | **Enter** on the focused item |
 | **Jog screen**: dead-man held, switch X/Y/Z/4 | That axis's row lights up in a soft amber (on Jog and Run) and the jog pane is focused: only then does the wheel jog |
@@ -490,10 +764,9 @@ The controller serves a browser panel and the API on port 8080
 (§ 6). A remote start, once allowed, counts down on the panel first, and Reset cancels it.
 
 ## 9. Known limits (2026-11-07)
-- Not yet tested with a probe (probing is not configured).
+- Probing (§ 3.3a) is tested in the simulator only, not yet with a real probe on the machine.
 - Loading a very large file (64 000 lines) takes ~4 s, and the panel freezes for that time.
-- Not supported (the program is refused): tapping (G84/G74), probing (G31/G38),
-  threading. See § 10.
+- Not supported (the program is refused): tapping (G84/G74), threading. See § 10.
 - The position readout shows G54–G59 coordinates; a G92 / G52 shift made by a running
   program is not added to it.
 
@@ -519,8 +792,8 @@ says why. An unknown G code refuses; an unknown M code warns.
 | Code | Here |
 |---|---|
 | G0, G1, G2, G3 | rapid, line, arcs (I J K or R; G17/G18/G19 planes; helix with the third axis) |
-| G4 | dwell: `X` in seconds, or `P` in seconds or milliseconds (*Settings › G-code › G4 P*; a P of 100 s or more warns) |
-| G9, G61 / G64 | exact stop for one block / for every block (the machine stops at the end of each move); G64 back to blending |
+| G4 | dwell: `X` in seconds, or `P` in seconds or milliseconds. *Settings › G-code › G4 P* chooses: **Automatic** (default: a whole P of 100 or more is milliseconds, anything else seconds, so `G4 P1000` is 1 s and `G4 P1.5` is 1.5 s), Seconds (a P of 100 s or more warns) or Milliseconds. A negative time is refused (the original software's "wait for Start": use M0) |
+| G9, G61 / G64 | exact stop for one block / for every block (the machine stops at the end of each move); G64 back to blending. `G64 P<mm>` also sets the path tolerance for the following G1 moves (LinuxCNC style; plain G64 = *Settings › Axes › Path tolerance*, default 0.04 mm; G61 = exact) |
 | G17 G18 G19 | arc plane |
 | G20 G21 | inch / mm |
 | G90 G91 | absolute / incremental |
@@ -534,6 +807,23 @@ says why. An unknown G code refuses; an unknown M code warns.
 | G5 P…, G5.1 Q…, G8 P…, G187 | high-precision / smoothing modes: warn |
 | G60, G61.1, G62, G63 | warn |
 | G40, G49, G67, G80, G97 | cancel codes: accepted |
+
+**Probing** (*Settings › Probe*; with no probe input set these refuse the program)
+
+| Code | Here |
+|---|---|
+| G38.2 X Y Z F | feed towards the point until the probe touches; no touch by the end stops the program |
+| G38.3 | the same, but no touch is not an error (`#5070` = 0) |
+| G38.4 / G38.5 | feed until the probe stops touching (error / no error when it never does) |
+| G31 X Y Z F | Fanuc skip: like G38.3 |
+| `#5061`–`#5064` | where it touched (work coordinates of the active offset), `#5070` = 1 touched, 0 not |
+
+The machine stops at the touch, and the program continues from where it stopped: the next
+line plans only once the result is known. The machine comes to rest before every probing
+move and checks the probe first: touching already (or, for G38.4/.5, not touching) stops the
+program without moving. Refused with cutter compensation on, and with G53.
+Simulate and TryCut do not probe: the move runs to its end as if it touched there. A resume
+past a probing line assumes the same.
 
 **Coordinate transforms** (applied to every programmed point and arc centre, in work
 coordinates, in this order: mirror, scale, rotation; drilling cycles follow them in X/Y)
@@ -576,6 +866,8 @@ coordinates, in this order: mirror, scale, rotation; drilling cycles follow them
   A mirror (G51.1) swaps the side, so the tool stays outside a mirrored outside contour.
 - **Ignore**: for programs posted with compensation *computer* / *wear*, where the path
   already is the tool centre (warns).
+- A program can choose **Compensate** for itself with the comment `(cutter comp: compensate)`
+  before its G41/G42. (Custom moves doesn't need it: it offsets its path itself, § 5a.)
 
 **Drilling cycles.** G98 goes back to the start height, G99 to R. R, Z, Q and P stay in force
 for the next holes. In G91, R is from the start height and Z from R. `K` or `L` repeats the
@@ -616,6 +908,7 @@ hole, shifted by X/Y each time in G91. K0 stores the data only. G80 cancels.
 | `WHILE [cond] DO1` … `END1` | DO1–DO3, nested |
 | `G65 P9010 A1 B2 X3` | macro call with arguments (A→#1, B→#2, X→#24 …, its own locals), `L` repeats |
 | `#5001`–`#5004`, `#5021`–`#5024`, `#5041`–`#5044` | position: block end (work), machine, work |
+| `#5061`–`#5064`, `#5070` | the last probing move: where it touched (work), touched 1 / 0 |
 | `#5221`… (G54 X), `#5241`… (G55) … | work offsets: read, and write like G10 L2 |
 | `#4001`–`#4120` | modal state (G group codes, F, S, T, N, O) |
 | `#2001`–`#2012` | tool lengths |
@@ -630,6 +923,6 @@ as an endless loop and stop it.
 
 **Refused** (would cut wrong or be unsafe if ignored): G41/G42 when set to refuse (or a
 corner the tool cannot reach, see above),
-G12/G13 circle pockets, G31/G38.x probing, G32/G33 threading, G54.1 / G59.1–G59.3 (only
+G12/G13 circle pockets, G38.1, G32/G33 threading, G54.1 / G59.1–G59.3 (only
 G54–G59 exist), G66, G74/G84 tapping (no spindle synchronised to the feed: a tap would break),
 G87/G88, G96 constant surface speed, G5 spline, G7/G7.1, LinuxCNC o-word subroutines.

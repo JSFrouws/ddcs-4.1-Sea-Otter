@@ -11,16 +11,10 @@
 
 bool ui_view_key(pkey_t k)
 {
-	if (U.view.iso) {
-		if (k == K_XM) U.view.yaw = fmax(-90, U.view.yaw - 15);
-		else if (k == K_XP) U.view.yaw = fmin(0, U.view.yaw + 15);
-		else if (k == K_YP) U.view.pitch = fmin(90, U.view.pitch + 8);
-		else if (k == K_YM) U.view.pitch = fmax(0, U.view.pitch - 8);
-		else goto common;
-		return true;
-	}
-	/* 2D: pan in pixels, 40 per press. The keys move the CAMERA, not the part (owner,
-	 * 2026-11-03): X+ looks further to the right, so the picture slides left; Y+ looks up */
+	/* 2D and ISO alike: pan in pixels, 40 per press. The keys move the CAMERA, not the part
+	 * (owner, 2026-11-03): X+ looks further to the right, so the picture slides left; Y+ looks
+	 * up. The ISO view no longer turns (user 2026-11-08: "I want the view controlled"): it
+	 * stays at its one angle */
 	if (k == K_XM) U.view.panx += 40;
 	else if (k == K_XP) U.view.panx -= 40;
 	else if (k == K_YP) U.view.pany -= 40;
@@ -310,7 +304,7 @@ void view_proj(proj_t *p, int x, int y, int w, int h)
 	/* the 2D pan (X± / Y±) is applied in PIXELS here, after the centring: added to the centre
 	 * in mm it was cancelled out again by the corner extent that the centring is computed
 	 * from, and nothing moved (user 2026-11-02) */
-	if (!p->iso) { p->ox += (int)U.view.panx; p->oy -= (int)U.view.pany; }
+	p->ox += (int)U.view.panx; p->oy -= (int)U.view.pany;
 }
 
 void ui_view_origin(int x, int y, int w, int h, int *ox, int *oy)
@@ -442,8 +436,13 @@ static void draw_view(fb_t *fb, int x, int y, int w, int h, bool mini)
 			bool done = multi ? v->line < bdone : (running || C.work_done >= 0) && v->line <= cur && v->line >= from;
 			bool pk = v->line < bpick, skip = !multi && v->line < from;
 			uint16_t c = pk ? COL_PICK : skip ? COL_SKIP : done ? COL_TEAL : RGB(0xc2, 0xd6, 0xf0);
-			if (v->rapid) gfx_dash(fb, lx, ly, sx, sy, pk ? COL_PICK : skip ? COL_SKIP : RGB(0x3c, 0x7c, 0xa8));
-			else gfx_line(fb, lx, ly, sx, sy, c, (done || pk) && !mini ? 2 : 1);
+			/* G73 / G83: each peck its own colour, so the depth of every peck reads (user
+			 * 2026-11-08); the rapids in and out of the hole would only paint over them */
+			static const uint16_t PECKC[4] = { RGB(0xff, 0xd8, 0x40), RGB(0xff, 0x80, 0x40), RGB(0xe0, 0x60, 0xff), RGB(0x60, 0xb0, 0xff) };
+			if (v->peck && !v->rapid && !pk && !skip && !done) c = PECKC[(v->peck - 1) % 4];
+			if (v->rapid && v->peck) { }
+			else if (v->rapid) gfx_dash(fb, lx, ly, sx, sy, pk ? COL_PICK : skip ? COL_SKIP : RGB(0x3c, 0x7c, 0xa8));
+			else gfx_line(fb, lx, ly, sx, sy, c, (done || pk || v->peck) && !mini ? 2 : 1);
 		}
 		if (i == 0 || abs(sx - lx) + abs(sy - ly) >= 1) { lx = sx; ly = sy; }
 	}

@@ -39,6 +39,7 @@ typedef struct {
 	double safe_z, jog_speed, default_feed;      /* jog_speed mm/s; default_feed mm/min (a G-code F) */
 	int lookahead;             /* planner: at least this many segments ahead */
 	double junction_dev;       /* mm: corner tolerance (0 = only the per-axis corner jump) */
+	double path_tol;           /* mm: a G1 path may leave the programmed points by this much to run smoothly (0 = exact; G64 P sets it per program) */
 	bool graceful_stop;        /* Reset / E-stop / limit brake along the path at max deceleration */
 	int pos_dec, tool_dec, view_iso;
 	double edge_dia;
@@ -59,11 +60,24 @@ typedef struct {
 	int tc_mode;               /* M6: 0 pause + change by hand, 1 tool-change macro, 2 ignore */
 	int tc_where;              /* by hand: 0 Z up to safe height where it is, 1 the tool-change position */
 	double tc_return_pct;
-	int gc_dwell_ms;           /* G4 P / cycle P: 0 seconds, 1 milliseconds (Fanuc) */
+	int gc_dwell_ms;           /* G4 P / cycle P: 0 seconds, 1 milliseconds (Fanuc, stock DDCS), 2 automatic (a whole P >= 100 is ms) */
 	int gc_tlo;                /* G43/G44: 0 ignored (Z touched off per tool), 1 the Tools table length */
 	int gc_cutcomp;            /* G41/G42: 0 refuse the program, 1 ignore (path already compensated in CAM), 2 compensate; default 0 */
 	bool gc_block_delete;      /* skip blocks that start with / */
+	/* probe (G31 / G38.x and the probe macros): input 0 = none - probing refuses until set */
+	int probe_port; bool probe_level_high;       /* level_high: active when open (NC probe) */
+	double probe_feed, probe_slow;               /* mm/min: search, second (slow) touch; 0 = one touch */
+	double probe_travel, probe_retract;          /* mm: furthest search, back-off between touches */
+	double probe_plate, probe_tip;               /* mm: touch plate thickness, probe tip (or tool) diameter */
+	double probe_clear, probe_depth;             /* mm: edge / corner macros: out beside the edge, down below the top */
+	double probe_dir_r;                          /* mm: Run jog pane, directional probe: the radius last entered (the default) */
 	int job_order;             /* several JOB parts: 0 one tool at a time (all parts per tool), 1 one part at a time */      /* back to the program after the change: % of rapid */
+	/* tool setter (2026-11-07): a fixed length sensor on the table. An M6 changed by hand
+	 * measures the tool before and after the change and shifts the work Z by the difference */
+	int setter;                /* 0 off, 1 measure at every tool change by hand */
+	double setter_pos[3];      /* machine X Y over the sensor, and the Z the probing starts from */
+	double setter_travel;      /* mm down from setter_pos[2] before giving up */
+	double setter_seek, setter_latch;   /* mm/min: finding it, and the slow back-off that measures */
 } settings_t;
 
 /* ST_PORT: a connector choice (INnn, OUTn, a pulse/dir output) stored as an index into opts,

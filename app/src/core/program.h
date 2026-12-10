@@ -7,7 +7,7 @@
 #define PREVIEW_MAX 120000
 #define PROG_MAX_TC 64           /* tool changes remembered (multi-part jobs cut per tool) */
 
-typedef struct { float x, y, z; int32_t line; uint8_t rapid, wcs; } pv_t;   /* wcs = the G54-G59 the move went through (0-5) */
+typedef struct { float x, y, z; int32_t line; uint8_t rapid, wcs, peck; } pv_t;   /* wcs = the G54-G59 the move went through (0-5); peck = G73 / G83: which peck (1, 2, ...), else 0 */
 
 typedef struct {
 	char name[128], path[256];
@@ -41,6 +41,7 @@ typedef struct {
 	int *goto_line; int ngoto; bool goto_sections; float goto_z;
 	char err[136]; int err_line;
 	char warn[256];
+	int mc_line;                 /* first line with G53 (with an axis) or G28/G29/G30: machine coordinates, needs homing; -1 none */
 	bool loaded;
 } program_t;
 

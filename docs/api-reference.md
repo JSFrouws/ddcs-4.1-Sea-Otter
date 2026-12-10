@@ -55,7 +55,7 @@ changed on the panel, never over the API. A switched-off action answers
 | `api.panel` | on | `panel/toast`, `panel/instructions`, `panel/screen`, `POST`/`DELETE message` (reading it is always allowed) |
 | `api.remote_start` | **off** | `run/start`, `run/resume-from`, `move/macro`, and Start during a tool change |
 | `api.jog` | **off** | `jog` |
-| `api.moves` | **off** | `machine/home`, `move/gotozero` (Goto 0 / Safe Z) |
+| `api.moves` | **off** | `machine/home`, `move/gotozero` (Goto 0 / Safe Z), `probe/tool-length` |
 | `api.spindle` | **off** | `machine/spindle` |
 | `api.coolant` | **off** | `machine/coolant` |
 | `api.drives` | **off** | `machine/drives {"on":true}` (switching them **off** is always allowed) |
@@ -161,10 +161,13 @@ Everything in one snapshot. Poll it (e.g. every 0.5–1 s).
 | `jobPart` | Multi-part job: the work offset the feeder is on (`"G55"`), empty otherwise |
 | `estimate` | `{"seconds":754,"remaining":true,"feed":120,"exact":true}`: the run time at the current feed override (`feed`, %), for every JOB part, from where the machine stands, rounded up. `remaining` true = the time left (running, on hold, tool change), false = the whole program. `exact` false = the first, model figure (×1.05 + 1 s on purpose), true = from the replay through the motion control (within ~0.5 % on the controller). **Sentinels, never times:** −1 = not known (no program, feed 0 %), −2 = still being worked out (a few seconds after a load); show them as "…" / "–", not as a negative duration. Tool changes by hand not included |
 | `inputs` | IN01–IN18 as read, bit 0 = IN01 (1 = high). What each one is: the I/O screen, or the settings |
+| `probe` | `{"input":"IN05","touching":false,"last":{"touched":true,"machine":{x,y,z},"work":{x,y,z}}}`: the probe input (`"-"` = none), whether it reads touched now, and the last probing move's result (`null` until one ran; `work` in the active offset) |
 | `pendant` | `{"raw":1023,"held":false,"axis":-1,"mult":1,"estop":true,"wheel":0}`: register 0x3D, dead-man, axis switch (−1 OFF), multiplier, E-stop, wheel counts since start. `raw` 0x3FF = every line high: pendant unplugged, loose cable or no power (it then reads as E-stop pressed) |
 | `drives` | `{"on":true,"enableOut":"OUT3","enableOn":"low"}`: drives on (not OFF), the drive-enable output and its level while on |
 | `outputs` | OUT1–OUT3 as written, bit 0 = OUT1 (1 = on = pulled to COM-) |
 | `axisOutputs` | `{"x":"A","y":"Y","z":"Z","a":"-"}`: the pulse/dir connector each axis drives (`axis.*.output`) |
+| `fpgaBusyStale` | Times the FPGA kept reporting a channel playing for 500 ms with its block queue empty. Such a flag is ignored, so it can't keep `moving` true and block Start; 0 is normal |
+| `fpgaStatus` / `fpgaBusy` | The FPGA status register as read now (hex), and the axes counted as still stepping (bit 0 = X, 1 = Y, 2 = Z, 3 = A) after a stale flag is masked |
 | `blockedBursts` | Moves held back by the level gate (E-stop, drives off, a tripped switch that way) since start, counted per axis per block (the name is kept from the burst era) |
 | `backend` | `real` (the unit's FPGA) or `sim` (simulator) |
 
@@ -218,6 +221,7 @@ in the FPGA. Rendering a full trace takes a while: don't fetch it mid-test.
 | POST | `machine/stop` | – | Stops whatever moves (program, move, jog, homing) and cancels a start countdown. Always answers 200: `{"ok":true,"state":"IDLE","fpgaAtStop":{"x":…}}`, with the FPGA counters read at the moment of the stop. With `motion.graceful_stop` on (default) the machine brakes along the path (no lost steps, ≈ 1 mm run-on at full speed) |
 | POST | `machine/drives` | `{"on":true}` / `{"on":false}` | Drives on / off. Off is always immediate |
 | POST | `machine/home` | – | Home all axes in the configured order (Reset or `machine/stop` stops it) |
+| POST | `probe/tool-length` | – | Measure the tool in now on the tool setter (`setter.*`): the reference the next M6 compares with. Needs `probe.port` and a homed machine (else 409 with the reason); state PROBING until done (Reset or `machine/stop` stops it) |
 | POST | `machine/spindle` | `{"on":true,"rpm":12000}` (`rpm` optional) | Spindle on/off by hand, like F6. Idle only: a program switches it with M3/M5 |
 | POST | `machine/coolant` | `{"on":true}` | The flood output (M8) on/off by hand, like Shift + F6. Also while a program runs |
 
@@ -227,8 +231,12 @@ in the FPGA. Rendering a full trace takes a while: don't fetch it mid-test.
 |---|---|---|---|
 | POST | `jog` | `{"axis":"X","dist":-0.5}` | Relative jog in mm (negative = minus direction), at the jog feed. A jog past a soft/bench limit is shortened to end exactly on it (decelerating into it). Refused while running, when already at the limit that way, or into a tripped limit switch |
 | POST | `move/gotozero` | – or `{"zOnly":true}` | Z up to safe height, then X Y to the active work zero. `zOnly`: Z up only (*Safe Z*). `run/pause` holds it (state HOLD), `run/start` continues, `machine/stop` ends it |
-| POST | `move/macro` | `{"macro":"Park"}` | Arm a macro (by its name or its file name, see `GET macros`) and start it: same rules as `run/start` — **202** with the panel countdown, **403** if remote START is off. While it runs, `run/pause`, `run/start` and `run/stop` / `machine/stop` act on it; afterwards the loaded program is back. **409** e.g. `"Park: home first"` for a `(needs: homed)` macro; **400** if the file has an error (`detail`) |
-| GET | `macros` | – | The macro files found: `{"armed":"","macros":[{"name":"Park","info":"…","file":"/ddcsv4/macro-park.nc","needsHomed":true,"source":"package"},…]}` — `source` `package` (app folder) or `share` (CNCDISK `macros` folder) |
+| POST | `move/macro` | `{"macro":"Park"}` or `{"key":"F1"}` | Arm a macro (by its name or its file name, see `GET macros`, or the macro on a key) and start it: same rules as `run/start` — **202** with the panel countdown, **403** if remote START is off. While it runs, `run/pause`, `run/start` and `run/stop` / `machine/stop` act on it; afterwards the loaded program is back. **409** e.g. `"Park: home first"` for a `(needs: homed)` macro; **400** if the file has an error (`detail`), or the key has no macro |
+| GET | `macros` | – | The macros found: `{"armed":"","macros":[{"name":"Park","info":"…","file":"/ddcsv4/macro-park.nc","needsHomed":true,"source":"package","key":"F1"},…],"keys":{"F1":"Park","F2":"","F3":"","F4":"","F6":"Probe Z-"},"shareFolder":true}` — `source` `package` (app folder), `share` (CNCDISK `macros` folder) or `builtin` (Probe X+ X- Y+ Y- Z-, `file` `builtin:probe-x+` …); `key` = the key it is on (Run page, jog pane, F5 + that key), `keys` = all five |
+| GET | `macros/file?name=…` | – | A macro's text as written (`text/plain`, `{placeholders}` not filled in). `name` = its name or file name, URL-encoded (`Probe%20Z-`); **404** if there is none |
+| POST / PUT | `macros/file?name=…` | the G-code (raw body, up to 64 kB) | Write a macro into the CNCDISK `macros` folder: an existing one there is replaced, a new name becomes a file (`name`, `.nc` added). **409** for a package or built-in macro (read-only: save a copy under another name) or without that folder. Permission `api.programs` |
+| DELETE | `macros/file?name=…` | – | Delete one of your own macros (the `macros` folder only); its key is cleared. Permission `api.programs` |
+| POST | `macros/keys` | `{"F1":"Park","F6":""}` (any subset; `""` clears) | Put macros on keys F1 F2 F3 F4 F6. A macro is on one key at most (it moves). **404** for a name that isn't a macro. Kept per machine. Permission `api.programs` |
 
 ## Work offsets
 
@@ -277,7 +285,7 @@ curl -X POST --data-binary @part.nc "http://192.168.1.200:8080/api/v1/program/up
 
 | Method | Path | Body | Does |
 |---|---|---|---|
-| POST | `panel/screen` | `{"screen":"files"}` | Show a screen: `run`, `jog`, `files`, `work`, `tools`, `settings`, `macros`, `io` (Jog is refused while something moves) |
+| POST | `panel/screen` | `{"screen":"files"}` | Show a screen: `run`, `jog`, `files`, `work`, `tools`, `settings`, `macros`, `io`, `custom` (Custom moves; Jog is refused while something moves) |
 | POST | `panel/toast` | `{"text":"Coffee break - back at 3"}` | Show a message on the panel (max 63 characters) |
 | POST | `panel/instructions` | see below | Show a checklist card on the Run screen (an agent preparing a job) |
 | DELETE | `panel/instructions` | – | Remove the card |
@@ -334,7 +342,7 @@ posted. 400 `need text` / `too_long`; 403 with `api.panel` off.
 | Tools table · tool in the spindle | `tools/T1…T12` · `tools/loaded` · `GET tools` |
 | Files: list, load | `GET programs` · `program/load` · `program/upload` (send a new one) |
 | Program listing | `GET program` · `GET program/lines` |
-| Macros: pick and run | `GET macros` · `move/macro` |
+| Macros: pick, run, read, write, put on keys | `GET macros` · `move/macro` · `macros/file` · `macros/keys` |
 | Tool change: back to the program | `run/start` (twice) |
 | Settings: every value · defaults | `GET`/`PUT settings` · `settings/defaults` (except `api.*`, panel only) |
 | I/O overview | `GET status` (`inputs`, `pendant`, outputs via `spindle` / `coolant`), `panel/screen {"screen":"io"}` |
@@ -356,7 +364,7 @@ posted. 400 `need text` / `too_long`; 403 with `api.panel` off.
 
 | Method | Path | Body | Does |
 |---|---|---|---|
-| POST | `sim` | `{"held":true,"axis":0,"mult":10,"wheel":4,"pendantEstop":false,"estop":false,"limit":"X"}` (any subset) | Pendant, E-stops and limit switches of the simulated machine. On the real unit: 409 `not_simulated` |
+| POST | `sim` | `{"held":true,"axis":0,"mult":10,"wheel":4,"pendantEstop":false,"estop":false,"limit":"X","probe":true}` (any subset) | Pendant, E-stops, limit switches and probe of the simulated machine (its probe is on IN05 and touches a block X 100–300, Y 50–150, top Z −50 machine; `probe:true` forces it touched). On the real unit: 409 `not_simulated` |
 
 ---
 
@@ -387,11 +395,23 @@ only be changed on the panel. Answer: `{"ok":true,"changed":2}`.
 | `motion.queue_ms` | Axes | Motion kept queued in the FPGA: more absorbs a slow screen redraw, less makes a jog key or wheel click answer sooner (latency ≈ this) | ms | whole number, 20 to 200 (default 50) | yes |
 | `planner.lookahead` | Axes | Planner lookahead (segments) |  | whole number, 4 to 400 | yes |
 | `planner.junction_dev` | Axes | Corner tolerance | mm | number, 0 to 1 | yes |
+| `planner.path_tol` | Axes | Path tolerance (smoothing) | mm | number, 0 to 0.5 | yes |
 | `gcode.default_feed` | Jog & touch-off | Feed when a program sets none | mm/min | number, 1 to 20000 | yes |
-| `gcode.dwell_p` | G-code | G4 P / drilling cycle P in: `Seconds (G4 P1.5 = 1.5 s)` / `Milliseconds (Fanuc: G4 P1500 = 1.5 s)` |  | choice index 0 to 1, or the name (default 0) | yes |
+| `gcode.dwell_p` | G-code | G4 P / drilling cycle P in: `Seconds (G4 P1.5 = 1.5 s)` / `Milliseconds (Fanuc: G4 P1500 = 1.5 s)` / `Automatic (whole P of 100 or more = ms)` |  | choice index 0 to 2, or the name (default 2) | yes |
 | `gcode.tool_length` | G-code | G43 / G44 tool length: `Ignore: Z is touched off per tool` / `Apply the Tools table length` |  | choice index 0 to 1 (default 0) | yes |
 | `gcode.cutter_comp` | G-code | G41 / G42 cutter compensation: `Refuse the program` / `Ignore: path already compensated (CAM wear mode)` / `Compensate: radius = Tools table diameter / 2` |  | choice index 0 to 2 (default 0: refuse until chosen) | yes |
 | `gcode.block_delete` | G-code | Block delete: skip lines that start with / |  | on/off (default off) | yes |
+| `probe.port` | Probe | Probe input |  | port: `"-"` (default: none - probing refuses) · `"IN01"` … `"IN18"` | yes |
+| `probe.level_high` | Probe | Probe active when open (NC probe) |  | on/off (default off: active when closed) | yes |
+| `probe.feed` | Probe | Search feed | mm/min | 1–2000 (100) | yes |
+| `probe.slow_feed` | Probe | Second touch feed (0 = one touch) | mm/min | 0–500 (25) | yes |
+| `probe.travel` | Probe | Furthest search distance | mm | 0.1–500 (25) | yes |
+| `probe.retract` | Probe | Back-off after a touch | mm | 0.1–50 (2) | yes |
+| `probe.plate` | Probe | Touch plate thickness | mm | 0–200 (0) | yes |
+| `probe.tip_dia` | Probe | Probe tip / tool diameter | mm | 0–50 (0) | yes |
+| `probe.clearance` | Probe | Edge and corner macros: out beside the edge | mm | 1–100 (10) | yes |
+| `probe.depth` | Probe | Edge and corner macros: down below the top | mm | 0.5–100 (5) | yes |
+| `probe.dir_radius` | Probe | Directional probe: radius last entered (Run page, jog pane, F5 + a direction offers it again) | mm | 0–50 (0) | yes |
 | `pendant.on` | Pendant | MPG pendant fitted (optional) |  | on/off |  |
 | `pendant.quick_ms` | Pendant | Quick press = Enter, shorter than | ms | whole number, 100 to 1500 |  |
 | `pendant.wheel_div` | Pendant | Counts per wheel detent |  | whole number, 1 to 8 |  |
@@ -434,6 +454,8 @@ only be changed on the panel. Answer: `{"ok":true,"changed":2}`.
 | `limits.level_high` | Homing & limits | Limit/home active when open (NC) |  | on/off | yes |
 | `estop.port` | Homing & limits | External E-stop input |  | port: `"-"` · `"IN01"` … `"IN18"` | yes |
 | `estop.level_high` | Homing & limits | E-stop active when open (NC) |  | on/off | yes |
+| `probe.port` | Homing & limits | Probe / tool setter input |  | port: `"-"` · `"IN01"` … `"IN18"`; default `"-"` | yes |
+| `probe.level_high` | Homing & limits | Probe active when open (NC) |  | on/off; default off (normally-open setter) | yes |
 | `spindle.max` | Spindle & outputs | Spindle max RPM (10 V) | rpm | number, 100 to 60000 | yes |
 | `spindle.default` | Spindle & outputs | Spindle RPM when none given | rpm | number, 0 to 60000 | yes |
 | `spindle.delay` | Spindle & outputs | Spin-up wait | s | number, 0 to 30 | yes |
@@ -452,6 +474,13 @@ only be changed on the panel. Answer: `{"ok":true,"changed":2}`.
 | `macro.tc_x` | Tool change | Tool change X (machine) | mm | number, -9999 to 9999 | yes |
 | `macro.tc_y` | Tool change | Tool change Y (machine) | mm | number, -9999 to 9999 | yes |
 | `macro.tc_z` | Tool change | Tool change Z (machine) | mm | number, -9999 to 9999 | yes |
+| `setter.mode` | Tool change | Tool setter (length sensor) |  | 0 Off · 1 Measure every tool change by hand; default 0 | yes |
+| `setter.x` | Tool change | Tool setter X (machine) | mm | number, -9999 to 9999 | yes |
+| `setter.y` | Tool change | Tool setter Y (machine) | mm | number, -9999 to 9999 | yes |
+| `setter.z` | Tool change | Tool setter: start probing at Z (machine) | mm | number, -9999 to 9999 | yes |
+| `setter.travel` | Tool change | Tool setter: probe down at most | mm | number, 1 to 500 | yes |
+| `setter.seek` | Tool change | Tool setter: seek speed | mm/min | number, 10 to 1200 | yes |
+| `setter.latch` | Tool change | Tool setter: measuring speed (back-off) | mm/min | number, 1 to 300 | yes |
 | `macro.warm_rpm` | Macros | Warm-up spindle speed | rpm | number, 0 to 60000 | yes |
 | `macro.warm_s` | Macros | Warm-up time | s | number, 1 to 3600 | yes |
 

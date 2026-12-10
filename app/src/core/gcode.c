@@ -22,10 +22,12 @@ void gc_begin(gc_t *g, const char *text, size_t len, const double mpos[NAXES])
 	g->retract_r = false;
 	g->default_feed = SET.default_feed; g->feed = SET.default_feed;
 	g->feedmode = 94; g->ccomp = 40; g->tlo_code = 49;
+	g->path_tol = -1;
 	memcpy(g->pos, mpos, sizeof g->pos);
 	g->line = -1;
 	g->force_wcs = -1;
 	g->prog_no = -1; g->seq_no = -1;
+	g->mc_line = -1;
 	for (int a = 0; a < NAXES; a++) g->sc[a] = 1;
 	for (int i = 0; i < NWCS; i++) memcpy(g->wcs_off[i], WD.wcs[i].off, sizeof g->wcs_off[i]);
 	for (int i = 0; i < NTOOLS; i++) { g->tl_len[i] = WD.tool[i].len; g->tl_dia[i] = WD.tool[i].dia; }
@@ -67,8 +69,20 @@ static int read_line(gc_t *g, char *buf, size_t n)
 {
 	if (g->cur >= g->len) return 0;
 	size_t i = 0;
+	/* a line longer than the buffer: what does not fit is dropped only when it is comment
+	 * (after a ; or inside ( )) - dropped words would cut a different part without a word
+	 * of warning (issue #3), so those refuse the load */
+	int depth = 0; bool semi = false;
+	g->cut = false;
 	while (g->cur < g->len && g->text[g->cur] != '\n') {
-		if (i + 1 < n) buf[i++] = g->text[g->cur];
+		char c = g->text[g->cur];
+		if (i + 1 < n) buf[i++] = c;
+		else if (!semi && !depth && c != '\r' && c != ' ' && c != '\t' && c != '(') g->cut = true;
+		if (!semi) {
+			if (c == ';' && !depth) semi = true;
+			else if (c == '(') depth++;
+			else if (c == ')' && depth) depth--;
+		}
 		g->cur++;
 	}
 	if (g->cur < g->len) g->cur++;
@@ -159,6 +173,18 @@ static void reshift(gc_t *g)
 }
 static double unit(const gc_t *g, int a) { return a == AX_A ? 1 : inch(g); }
 
+/* G4 P and the cycles' P in seconds (Settings > G-code). The original DDCS software and
+ * Fanuc read P as milliseconds, LinuxCNC / Grbl as seconds: read the wrong way a dwell is a
+ * thousand times off without any error (issue #3). Automatic: a whole number of 100 or more
+ * is milliseconds - nobody programs a 100 s dwell, and a Fanuc dwell under 100 ms read as
+ * seconds only waits longer. */
+static double dwell_s(double p)
+{
+	if (SET.gc_dwell_ms == 1) return p * 0.001;
+	if (SET.gc_dwell_ms == 2 && p >= 100 && p == floor(p)) return p * 0.001;
+	return p;
+}
+
 static double getvar(gc_t *g, int n)
 {
 	if (n == 0) return VACANT;
@@ -201,12 +227,15 @@ static double getvar(gc_t *g, int n)
 	if (n >= 5021 && n <= 5024) return g->pos[n - 5021] / unit(g, n - 5021);
 	if (n >= 5041 && n <= 5044) return (g->pos[n - 5041] - off(g, n - 5041)) / unit(g, n - 5041);
 	if (n == 5083) return g->tlo / inch(g);
+	if (n >= 5061 && n <= 5064) return g->probed ? (g->probe_at[n - 5061] - off(g, n - 5061)) / unit(g, n - 5061) : VACANT;
+	if (n == 5070) return g->probed ? g->probe_ok : VACANT;
 	if (n >= 5201 && n <= 5204) return 0;
 	if (n >= 5221 && n < 5221 + 20 * NWCS && (n - 5221) % 20 < NAXES) {
 		int w = (n - 5221) / 20, a = (n - 5221) % 20;
 		return g->wcs_off[w][a] / unit(g, a);
 	}
-	fail(g, "#%d not supported", n);
+	if (n >= 1300 && n <= 1999) fail(g, "#%d not supported (a stock DDCS system variable: docs/stock-compatibility.md)", n);
+	else fail(g, "#%d not supported", n);
 	return 0;
 }
 
@@ -225,7 +254,9 @@ static void setvar(gc_t *g, int n, double v)
 		int w = (n - 5221) / 20, a = (n - 5221) % 20;
 		g->wcs_off[w][a] = v * unit(g, a);
 		if (g->apply_g10) WD.wcs[w].off[a] = g->wcs_off[w][a];
-	} else fail(g, "#%d cannot be written", n);
+	} else if (n >= 34 && n <= 99) fail(g, "#%d cannot be written (variables: #1-#33, #100-#199, #500-#999)", n);
+	else if (n >= 1300 && n <= 1999) fail(g, "#%d cannot be written (a stock DDCS system variable)", n);
+	else fail(g, "#%d cannot be written", n);
 }
 
 /* ---- expressions: [ ] grouping, + - * / MOD, EQ NE GT GE LT LE, AND OR XOR, functions ---- */
@@ -453,6 +484,9 @@ static int parse(gc_t *g, char *s, words_t *w)
 			*p = ' ';
 		}
 	}
+	/* a program can choose G41/G42 compensation for itself (the panel's Custom moves do):
+	 * a comment "(cutter comp: compensate)" before the G41/G42 */
+	if (g->cmt[0] && !strcasecmp(g->cmt, "cutter comp: compensate")) g->cc_force = true;
 	const char *p = s;
 	ws(&p);
 	if (*p == '/') {                              /* block delete */
@@ -473,6 +507,8 @@ static int parse(gc_t *g, char *s, words_t *w)
 		if (isalpha(L) && isalpha((unsigned char)p[1])) {          /* a keyword */
 			w->stmt = true;
 			if (kw(&p, "IF")) {
+				ws(&p);
+				if (*p != '[') return fail(g, "IF needs [ ]: IF [#1 EQ 0] GOTO 1 (the stock DDCS form IF #1==0 GOTO 1 is not read)");
 				double c = bracket(g, &p, NULL);
 				if (g->bad) return -1;
 				if (kw(&p, "GOTO")) {
@@ -502,9 +538,11 @@ static int parse(gc_t *g, char *s, words_t *w)
 				w->end_m = (int)lround(nz(m));
 				if (w->end_m < 1 || w->end_m > 3) return fail(g, "END%d: only END1-END3", w->end_m);
 			} else if (L == 'O') return fail(g, "LinuxCNC o-word subroutines are not supported (use O/M98/M99)");
+			else if (kw(&p, "MARCODIALOG") || kw(&p, "MACRODIALOG")) return fail(g, "MarcoDialog (stock DDCS operator dialog) is not supported");
 			else return fail(g, "unexpected '%.8s'", p);
 			continue;
 		}
+		if (strchr("+-*/=<>!", *p)) return fail(g, "unexpected '%c': arithmetic in a word needs [ ], as in X[#1+#2]", *p);
 		if (L < 'A' || L > 'Z') return fail(g, "unexpected '%c'", *p);
 		p++;
 		ws(&p);
@@ -539,6 +577,7 @@ static gc_op_t *push(gc_t *g, op_kind_t k)
 	}
 	memset(o, 0, sizeof *o);
 	o->kind = k; o->line = g->line; o->feed = g->bfeed;
+	o->tol = g->exact ? 0.0f : (float)g->path_tol;
 	memcpy(o->end, g->pos, sizeof o->end);
 	return o;
 }
@@ -1166,7 +1205,7 @@ static void cc_drain_seek(gc_t *g)
 /* ---- one block ---- */
 
 enum { NM_NONE, NM_G4, NM_G10, NM_G27, NM_G28, NM_G29, NM_G30, NM_G52, NM_G92, NM_G921, NM_G922, NM_G923,
-	NM_G16, NM_G51, NM_G501, NM_G511, NM_G68 };
+	NM_G16, NM_G51, NM_G501, NM_G511, NM_G68, NM_PROBE };
 
 /* a G51 / G51.1 factor: plain (P1.5) below 10; Fanuc 0.001 units (P1500) from 1000; between: refused */
 static int scale_factor(gc_t *g, char L, double v, double *out)
@@ -1181,7 +1220,7 @@ static int scale_factor(gc_t *g, char L, double v, double *out)
 
 static int exec_block(gc_t *g, words_t *w, bool emit, bool *call65)
 {
-	int nonmodal = NM_NONE, newmotion = -1, newcycle = -1, tlc = -1, cc_new = 0;
+	int nonmodal = NM_NONE, newmotion = -1, newcycle = -1, tlc = -1, cc_new = 0, probe = 0, probe_g = 0;
 	bool g9 = false, g53 = false, g80 = false;
 	for (int i = 0; i < w->ng; i++) {
 		int c = w->g[i];
@@ -1215,12 +1254,17 @@ static int exec_block(gc_t *g, words_t *w, bool emit, bool *call65)
 		case 300: nonmodal = NM_G30; break;
 		case 281: case 301: warnf(g, "G%g ignored (G28/G30 go to the home position)", c / 10.0); break;
 		case 310: case 382: case 383: case 384: case 385:
-			return fail(g, "G%g probing not supported (no probe input)", c / 10.0);
+			if (!SET.probe_port) return fail(g, "G%g: no probe input set (Settings > Probe > Probe input)", c / 10.0);
+			nonmodal = NM_PROBE;
+			probe = c == 310 || c == 383 ? PROBE_TOUCH : c == 382 ? PROBE_TOUCH_ERR : c == 384 ? PROBE_LOSE_ERR : PROBE_LOSE;
+			probe_g = c;
+			break;
+		case 381: return fail(g, "G38.1 not supported (G38.2 - G38.5)");
 		case 320: case 330: case 331: return fail(g, "G%g threading not supported (no spindle encoder)", c / 10.0);
 		case 410: case 420: case 411: case 421:
-			if (SET.gc_cutcomp == 0)
+			if (SET.gc_cutcomp == 0 && !g->cc_force)
 				return fail(g, "G41/G42 refused (Settings > G-code > G41/G42)");
-			if (SET.gc_cutcomp == 1) {
+			if (SET.gc_cutcomp == 1 && !g->cc_force) {
 				g->ccomp = c / 10;
 				warnf(g, "G41/G42 ignored: path cut as programmed (CAM wear mode)");
 				break;
@@ -1237,7 +1281,14 @@ static int exec_block(gc_t *g, words_t *w, bool emit, bool *call65)
 		case 600: warnf(g, "G60 ignored (single-direction approach)"); break;
 		case 610: g->exact = true; break;
 		case 611: case 620: case 630: warnf(g, "G%g ignored", c / 10.0); break;
-		case 640: g->exact = false; break;
+		case 640:                                     /* G64 [P tol]: blend; P = path tolerance (LinuxCNC) */
+			g->exact = false;
+			if (w->has[W('P')]) {
+				double p = w->v[W('P')] * (g->inches ? 25.4 : 1);
+				if (p < 0 || p > 1) return fail(g, "G64 P%g: path tolerance must be 0 to 1 mm", w->v[W('P')]);
+				g->path_tol = p;
+			} else g->path_tol = -1;
+			break;
 		case 650: *call65 = true; break;
 		case 660: return fail(g, "G66 modal macro call not supported");
 		case 730: case 760: case 810: case 820: case 830: case 850: case 860: case 890: newcycle = c / 10; break;
@@ -1298,9 +1349,12 @@ static int exec_block(gc_t *g, words_t *w, bool emit, bool *call65)
 		double s = 0;
 		if (w->has[W('X')]) s = w->v[W('X')];
 		else if (w->has[W('P')]) {
-			s = w->v[W('P')] * (SET.gc_dwell_ms ? 0.001 : 1);
+			s = dwell_s(w->v[W('P')]);
 			if (!SET.gc_dwell_ms && s >= 100) warnf(g, "G4 P%g = %g s dwell (Fanuc P is ms: Settings > G-code)", w->v[W('P')], s);
 		}
+		/* the original DDCS software waits for Start on G04 P-1 (its M0 is written that way):
+		 * skipping the wait would cut on while the operator still has a hand in the machine */
+		if (s < 0) return fail(g, "G4 with a negative time (stock DDCS: wait for Start) - use M0");
 		if (emit && s > 0) push(g, OP_DWELL)->value = s;
 		return 0;
 	}
@@ -1327,6 +1381,8 @@ static int exec_block(gc_t *g, words_t *w, bool emit, bool *call65)
 
 	bool any_axis = false;
 	for (int a = 0; a < NAXES; a++) any_axis |= axis_word(w, a);
+	/* machine coordinates only mean something once homed: remembered so a run can be refused */
+	if (g->mc_line < 0 && ((g53 && any_axis) || nonmodal == NM_G28 || nonmodal == NM_G29 || nonmodal == NM_G30)) g->mc_line = g->line;
 	double t[NAXES];
 
 	if (cc_new && cc_switch(g, w, cc_new, emit) < 0) return -1;
@@ -1336,6 +1392,7 @@ static int exec_block(gc_t *g, words_t *w, bool emit, bool *call65)
 		if (nonmodal == NM_G10 && (int)w->v[W('L')] == 20) return fail(g, "G10 L20 with cutter comp on: G40 first");
 		if (g->cycle) return fail(g, "canned cycles with cutter comp on: G40 first");
 		if (g53) return fail(g, "G53 with cutter comp on: G40 first");
+		if (nonmodal == NM_PROBE) return fail(g, "probing with cutter comp on: G40 first");
 	}
 	if (nonmodal == NM_G16 || nonmodal == NM_G51 || nonmodal == NM_G501 || nonmodal == NM_G511 || nonmodal == NM_G68) {
 		/* transforms: the axis words in this block are centres (program coordinates; an
@@ -1382,6 +1439,22 @@ static int exec_block(gc_t *g, words_t *w, bool emit, bool *call65)
 	}
 
 	switch (nonmodal) {
+	case NM_PROBE: {                                         /* one feed move that stops at the touch */
+		if (!any_axis) return fail(g, "G%g needs an axis word (where to search)", probe_g / 10.0);
+		if (g53) return fail(g, "G%g with G53 not supported", probe_g / 10.0);
+		if (target(g, w, false, t) < 0) return -1;
+		double d = 0;
+		for (int a = 0; a < NAXES; a++) d += (t[a] - g->pos[a]) * (t[a] - g->pos[a]);
+		if (d < 1e-12) return fail(g, "G%g: the target is where it already is", probe_g / 10.0);
+		if (move_feed(g, w, sqrt(d)) < 0) return -1;
+		if (g->bfeed <= 0) return fail(g, "G%g without a feed (F)", probe_g / 10.0);
+		if (emit) { gc_op_t *o = push(g, OP_LINE); memcpy(o->end, t, sizeof o->end); o->probe = (int8_t)probe; }
+		memcpy(g->pos, t, sizeof g->pos);
+		memcpy(g->probe_at, t, sizeof g->probe_at);
+		g->probe_ok = probe == PROBE_TOUCH && probe_g == 383 ? 0 : probe == PROBE_LOSE ? 0 : 1;
+		g->probed = true;
+		return 0;
+	}
 	case NM_G10: {                                           /* G10 L2 / L20 Pn: work offsets; L1 / L10-L13: tools */
 		int l = (int)w->v[W('L')], p = (int)w->v[W('P')];
 		if (l == 2 || l == 20) {
@@ -1470,7 +1543,7 @@ static int exec_block(gc_t *g, words_t *w, bool emit, bool *call65)
 		if (w->has['R' - 'A']) g->cy_r = w->v['R' - 'A'] * k + (g->absolute ? zoff : g->cy_init);
 		if (w->has['Z' - 'A']) g->cy_z = w->v['Z' - 'A'] * k + (g->absolute ? zoff : g->cy_r);
 		if (w->has['Q' - 'A']) g->cy_q = fabs(w->v['Q' - 'A'] * k);
-		if (w->has['P' - 'A']) g->cy_p = w->v['P' - 'A'] * (SET.gc_dwell_ms ? 0.001 : 1);
+		if (w->has['P' - 'A']) g->cy_p = dwell_s(w->v['P' - 'A']);
 		if (!any_axis) return 0;
 		int reps = w->has[W('K')] ? (int)w->v[W('K')] : w->has[W('L')] ? (int)w->v[W('L')] : 1;
 		if (reps <= 0) return 0;                             /* K0: the data only */
@@ -1607,6 +1680,7 @@ static int next_block(gc_t *g, bool emit)
 	}
 	g->emit_now = emit;
 	bool call65 = false;
+	if (g->cut) { fail(g, "line longer than %d characters", (int)sizeof buf - 1); goto bad; }
 	if (parse(g, buf, &w) < 0) goto bad;
 	if (w.skip) return 1;
 	if (w.pct) {                                              /* the closing % ends the tape */
@@ -1679,6 +1753,14 @@ int gc_next(gc_t *g, gc_op_t *op)
 }
 
 void (*gc_yield)(void);
+
+void gc_probe_done(gc_t *g, const double at[NAXES], bool touched)
+{
+	memcpy(g->pos, at, sizeof g->pos);
+	memcpy(g->probe_at, at, sizeof g->probe_at);
+	g->probe_ok = touched;
+	g->probed = true;
+}
 
 int gc_seek(gc_t *g, int line)
 {

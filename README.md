@@ -2,9 +2,23 @@
 
 Sea Otter is a complete, from-scratch replacement for the software on the **DDCS V4.1**
 CNC motion controller (the Digital Dream 4-axis stand-alone controller; Freescale i.MX28 /
-ARM926, 1024×600 LCD, 18-key panel, MPG pendant). It does everything the original does and
-more, and installs from a **USB stick** in one step — swap it in, swap the original back
-whenever you like.
+ARM926, 1024×600 LCD, 18-key panel, MPG pendant). It does the original's jobs and more, and
+installs from a **USB stick** in one step — swap it in, swap the original back whenever you
+like.
+
+**Coming from the original software?** Plain G-code programs run. Not everything the
+original runs does, though:
+
+- Macro programs use **Fanuc macro B** (`IF [#1 EQ 0] GOTO 3`, `X[#1+#2]`), not the
+  original's own dialect (`IF#1==0GOTO3`, `X#1+#2`), and the variable numbers differ.
+- The original's `slib` custom M- and G-codes, its `M6` hook (`O10006`) and its `.rc`
+  operator dialogs (`MarcoDialog`) are not run.
+- `#` variables are not kept over a restart yet.
+- `M47` and other unknown M-codes are accepted with a warning and do nothing.
+
+A program that uses the original's dialect is refused when it loads, never half-run. The
+full table, with what to write instead:
+[docs/stock-compatibility.md](docs/stock-compatibility.md).
 
 It is one small C program (a static ARMv5 binary, ~1.4 MB) that provides:
 
@@ -71,6 +85,7 @@ and checksums: [docs/usb-install.md › Restoring the original software](docs/us
 | You want to… | Go to |
 |---|---|
 | **Use the machine** | [docs/user-manual.md](docs/user-manual.md) · [PDF](docs/user-manual.pdf) |
+| **Move over from the original software** | [docs/stock-compatibility.md](docs/stock-compatibility.md) |
 | **Install / update / revert** | [docs/usb-install.md](docs/usb-install.md) |
 | **Drive it over the network** | [docs/api-reference.md](docs/api-reference.md) |
 | **Get a Linux login on the controller** (development) | [connecting/](connecting/Readme.md) |

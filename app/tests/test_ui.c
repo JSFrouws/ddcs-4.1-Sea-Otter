@@ -10,6 +10,7 @@
 #include "net/api_message.h"
 
 static fb_t fb;
+extern const char *UI_SRC_DIRS[3];
 
 static void snap(const char *name)
 {
@@ -133,9 +134,9 @@ void test_ui(void)
 
 	/* jog keys move the machine; Mode back to Run; start -> Mode refuses Jog */
 	double y0 = C.mo.pos[AX_Y];
-	ui_key(K_YP);
+	ui_key(K_YP); ui_key_release(K_YP);                      /* a press: one step (0.5 mm) */
 	fx_until_idle(5000);
-	CHECK_NEAR(C.mo.pos[AX_Y], y0 + 1, 1e-9);
+	CHECK_NEAR(C.mo.pos[AX_Y], y0 + 0.5, 1e-9);
 	ui_key(K_MODE);
 	CHECK(U.screen == SCR_RUN);
 	ui_key(K_F1);
@@ -153,7 +154,7 @@ void test_ui(void)
 	CHECK(C.m == M_RUN);
 	ui_key(K_F7); ui_key(K_F2);                      /* F2 = Pause on every screen while moving, menu or not */
 	CHECK(C.m == M_HOLD && U.screen == SCR_FILES);
-	ui_key(K_F3);
+	ui_key(K_F2);                                    /* on hold F2 is Stop: the run ends */
 	CHECK(C.m == M_IDLE);
 	fx_until_idle(5000);                             /* Reset decelerates before it flushes */
 	snap("05_files");
@@ -264,14 +265,11 @@ void test_ui(void)
 	U.view.iso = U.view.saver = false;
 	ui_key(K_F4);
 	CHECK(U.view.iso && !U.view.saver);
-	for (int i = 0; i < 20; i++) { ui_key(K_XP); ui_key(K_YM); }
-	CHECK(U.view.yaw == 0 && U.view.pitch == 0);      /* X-Z side view, and no further */
-	snap("09_iso_xz_limit");
-	for (int i = 0; i < 20; i++) ui_key(K_XM);
-	CHECK(U.view.yaw == -90);
-	for (int i = 0; i < 20; i++) ui_key(K_YP);
-	CHECK(U.view.pitch == 90);
-	U.view.yaw = -30; U.view.pitch = 32;
+	/* ISO: the arrows move the view (the camera), it doesn't turn (user 2026-11-08) */
+	ui_key(K_XP); ui_key(K_XP); ui_key(K_YM);
+	CHECK(U.view.yaw == -30 && U.view.pitch == 32 && U.view.panx == -80 && U.view.pany == 40);
+	snap("09_iso_panned");
+	U.view.panx = U.view.pany = 0;
 	/* F4 cycles 2D -> ISO -> CPU saver -> 2D; an E-stop or limit brings ISO back */
 	ui_key(K_F4); CHECK(U.view.saver && !U.view.iso); snap("09b_cpu_saver");
 	ui_key(K_F4); CHECK(!U.view.saver && !U.view.iso);
@@ -328,6 +326,23 @@ void test_ui(void)
 	pd.held = true; pd.mult = 1;
 	ui_pendant(&pd, 8);                              /* running: hold + wheel counter-clockwise = feed - */
 	CHECK(C.mo.feed_ov == 96 && rapid_override(C.mo.feed_ov) == 96);   /* 2 % per detent */
+	{                                                /* X100 changes no override (owner: no 10 % feed steps); X10 = spindle */
+		int m0 = C.pend.mult, s0 = C.mo.spin_ov;
+		C.pend.mult = 100; pd.mult = 100;
+		ui_pendant(&pd, 8); ui_pendant(&pd, -40);
+		CHECK(C.mo.feed_ov == 96 && C.mo.spin_ov == s0);
+		C.pend.mult = 10; pd.mult = 10;
+		ui_pendant(&pd, -8);
+		CHECK(C.mo.feed_ov == 96 && C.mo.spin_ov == s0 + 4);
+		ui_pendant(&pd, 8);
+		CHECK(C.mo.spin_ov == s0);
+		C.pend.mult = 1; pd.mult = 1;
+		ui_pendant(&pd, -4);                         /* X1 still the feed, 2 % a click */
+		CHECK(C.mo.feed_ov == 98);
+		ui_pendant(&pd, 4);
+		CHECK(C.mo.feed_ov == 96);
+		C.pend.mult = m0;
+	}
 	pd.axis = 0;
 	double x0 = C.mo.pos[AX_X];
 	ui_pendant(&pd, 40);                             /* X selected while running: refused */
@@ -433,6 +448,490 @@ void test_ui(void)
 		fx_until_idle(30000);
 		CHECK(C.m == M_IDLE);
 	}
+	/* a start puts the Run page on the toolpath pane and the listing follows the running line
+	 * (owner: a resume line had just been picked in the Program pane, and the listing stayed on
+	 * it while the machine ran on): panel F1, a start over the API, F1 on Hold, after a tool change */
+	{
+		static char lp[4096];
+		int o = snprintf(lp, sizeof lp, "G21 G90 G54\nG0 X10 Y10\n");
+		for (int i = 0; i < 220; i++) o += snprintf(lp + o, sizeof lp - o, "G1 X%d F900\n", i & 1 ? 10 : 11);
+		snprintf(lp + o, sizeof lp - o, "M30\n");
+		arg_t ld = { .path = "long.nc", .text = lp, .len = strlen(lp) };
+		const uint16_t curc = RGB(0x17, 0x4a, 0x78);            /* the running line's bar */
+		int armed0 = C.armed;
+		bool rs0 = SET.remote_start;
+		SET.remote_start = true;                                /* the API may start (off by default) */
+		bool iso0 = U.view.iso, sav0 = U.view.saver;
+		C.armed = ARM_RUN; U.view.iso = false; U.view.saver = false;
+		for (int via = 0; via < 2; via++) {                     /* 0 = panel F1, 1 = the API's start */
+			act(C_LOAD, &ld, SRC_PANEL);
+			CHECK(C.load_ok && C.prog.nlines > 220);
+			U.screen = SCR_RUN; U.pane[SCR_RUN] = 0;
+			ui_render(&fb);
+			ui_key(K_TAB); CHECK(ui_pane() == 1);               /* the Program pane has the focus, on the start line */
+			U.prog_line = 0;
+			ui_render(&fb);
+			if (via == 0) ui_key(K_F1); else CHECK(act(C_START, NULL, SRC_API));
+			CHECK(C.m == M_RUN);
+			for (int i = 0; i < 6000 && C.m == M_RUN && ctl_cur_line() < 80; i++) fx_run(10);
+			CHECK(C.m == M_RUN && ctl_cur_line() >= 80);
+			ui_render(&fb);
+			CHECK(ui_pane() == 0);                              /* on the toolpath */
+			int bar = 0;                                        /* the running line is in the listing */
+			for (int y = BODY_Y; y < SCR_H - SK_H; y++) bar += fb.px[y * SCR_W + 312] == curc;
+			CHECK(bar >= 10);
+			/* Tab reaches the Program pane during the run. It follows the running line; Enter
+			 * browses (the listing stays, the arrows scroll), Cancel follows again - and neither
+			 * touches the resume point */
+			pendant_t q = { .held = true, .axis = -1, .mult = 1 };
+			int rl0 = C.resume_line, f0 = C.mo.feed_ov;
+			ui_key(K_TAB); CHECK(ui_pane() == 1 && run_following());
+			ui_key(K_YM); ui_key(K_XP); CHECK(U.prog_line == 0);   /* following: the arrows do nothing */
+			ui_render(&fb);
+			bar = 0;
+			for (int y = BODY_Y; y < SCR_H - SK_H; y++) bar += fb.px[y * SCR_W + 312] == curc;
+			CHECK(bar >= 10);                                   /* still on the running line */
+			if (via == 0) snap("13c_run_listing_follows");
+			ui_pendant(&q, 0); C.pend.mult = 1;
+			ui_pendant(&q, -4);                                 /* following: the wheel is the feed override */
+			CHECK(C.mo.feed_ov == f0 + 2 && U.prog_line == 0);
+			ui_pendant(&q, 4);
+			CHECK(C.mo.feed_ov == f0);
+			ui_key(K_ENTER);                                    /* browse, from the running line */
+			CHECK(U.run_nav && !run_following() && U.prog_line >= 80 && C.resume_line == rl0);
+			int at = U.prog_line;
+			ui_key(K_YP); CHECK(U.prog_line == at - 1);
+			ui_key(K_XM); CHECK(U.prog_line == at - 11);
+			ui_key(K_ENTER); ui_key(K_SEL);
+			CHECK(U.run_nav && U.prog_line == at - 11 && C.resume_line == rl0 && C.m == M_RUN);
+			C.pend.mult = 10;
+			ui_pendant(&q, -4);                                 /* browsing: the wheel scrolls, no override */
+			CHECK(U.prog_line == at - 1 && C.mo.feed_ov == f0 && C.mo.spin_ov == 100);
+			C.pend.mult = 1;
+			ui_pendant(&q, 4);
+			CHECK(U.prog_line == at - 2 && C.mo.feed_ov == f0);
+			for (int i = 0; i < 6000 && C.m == M_RUN && ctl_cur_line() < at + 30; i++) fx_run(10);
+			CHECK(C.m == M_RUN && ctl_cur_line() >= at + 30);
+			ui_render(&fb);
+			bar = 0;
+			for (int y = BODY_Y; y < SCR_H - SK_H; y++) bar += fb.px[y * SCR_W + 312] == curc;
+			CHECK(bar == 0 && U.prog_line == at - 2);           /* the listing stayed, the run went on */
+			if (via == 0) snap("13d_run_listing_browsing");
+			ui_key(K_CANCEL);                                   /* back to the running line */
+			CHECK(run_following() && ui_pane() == 1 && C.resume_line == rl0);
+			ui_render(&fb);
+			bar = 0;
+			for (int y = BODY_Y; y < SCR_H - SK_H; y++) bar += fb.px[y * SCR_W + 312] == curc;
+			CHECK(bar >= 10);
+			ui_key(K_ENTER); ui_key(K_TAB); ui_key(K_TAB);      /* tabbing away and back in: following again */
+			CHECK(ui_pane() == 1 && run_following());
+			/* on Hold the pane browses by itself, from the line the run stopped on; the wheel
+			 * scrolls there; Start puts the focus back on the toolpath, following */
+			ui_key(K_F2);
+			for (int i = 0; i < 2000 && C.m != M_HOLD; i++) fx_run(10);
+			CHECK(C.m == M_HOLD);
+			ui_render(&fb);
+			CHECK(ui_pane() == 1 && !run_following() && U.prog_line == ctl_cur_line());
+			at = U.prog_line;
+			q.held = true; ui_pendant(&q, 0); C.pend.mult = 1;
+			ui_pendant(&q, -4);
+			CHECK(U.prog_line == at + 1 && C.mo.feed_ov == f0);
+			q.held = false; ui_pendant(&q, 0);
+			ui_key(K_YP); CHECK(U.prog_line == at);
+			ui_key(K_TAB); CHECK(ui_pane() == 0);               /* the jog pane stays closed */
+			ui_key(K_TAB); CHECK(ui_pane() == 1);
+			fx_run(500); U.prog_line = ctl_cur_line(); ui_render(&fb);   /* the cursor on the line it goes on from */
+			if (via == 0) ui_key(K_F1); else CHECK(act(C_START, NULL, SRC_API));
+			CHECK(C.m == M_RUN);
+			ui_render(&fb);
+			CHECK(ui_pane() == 0 && !U.run_nav);
+			ui_key(K_TAB); CHECK(ui_pane() == 1 && run_following());
+			ui_key(K_TAB); CHECK(ui_pane() == 0);
+			act(C_STOP, NULL, SRC_PANEL);
+			fx_until_idle(5000);
+			CHECK(C.m == M_IDLE);
+			ui_render(&fb);
+			ui_key(K_TAB); CHECK(ui_pane() == 1);               /* stopped: Program and Jog open again */
+			ui_key(K_TAB); CHECK(ui_pane() == 2);
+			U.pane[SCR_RUN] = 0; U.rjmode = 0;
+			C.resume_line = -1; C.work_done = -1;
+		}
+		/* after a tool change: the Program pane had the focus at the change */
+		const char *tp = "G21 G90 G54\nG0 X5 Y5\nG1 X6 F600\nT4 M6\nG1 X20 F300\nG1 X5\nM30\n";
+		arg_t l2 = { .path = "two-tools.nc", .text = tp, .len = strlen(tp) };
+		act(C_LOAD, &l2, SRC_PANEL);
+		WD.loaded_tool = 1;
+		U.screen = SCR_RUN; U.pane[SCR_RUN] = 0;
+		ui_key(K_F1);
+		for (int i = 0; i < 6000 && C.m == M_RUN; i++) fx_run(10);
+		CHECK(C.m == M_TOOL);
+		ui_render(&fb);
+		ui_key(K_TAB); CHECK(ui_pane() == 1);
+		ui_key(K_F1); CHECK(C.tc_confirm && C.m == M_TOOL);
+		ui_key(K_ENTER); CHECK(C.m == M_RUN);
+		ui_render(&fb);
+		CHECK(ui_pane() == 0);
+		fx_until_idle(30000);
+		CHECK(C.m == M_IDLE);
+		/* A pause while browsing leaves the pane, the mode and the picked line where they are
+		 * (owner, on the machine: browsing far from the running line in a TryCut, Pause, and the
+		 * page went back to the stopped line). Cancel is the way back, not Pause. */
+		{
+			C.armed = ARM_TRYCUT;
+			act(C_LOAD, &ld, SRC_PANEL);
+			U.screen = SCR_RUN; U.pane[SCR_RUN] = 0; U.prog_line = 0;
+			ui_render(&fb);
+			/* Start and Pause show which one can be pressed: idle = Start lit, Pause greyed out */
+			CHECK(!strcmp(ui_sk_shown[0].label, "Start") && ui_sk_shown[0].on != SK_OFF);
+			CHECK(!strcmp(ui_sk_shown[1].label, "Pause") && ui_sk_shown[1].on == SK_OFF);
+			ui_key(K_F2); CHECK(C.m == M_IDLE && strstr(C.msg, "Nothing to pause"));
+			/* idle: the arm key can be pressed, and Tab reaches all three panes */
+			CHECK(!strcmp(ui_sk_shown[4].label, "TryCut") && ui_sk_shown[4].on != SK_OFF);
+			CHECK(ui_pane_count() == 3 && ui_pane_pos() == 0 && ui_pane_step(1) == 1 && ui_pane_step(-1) == 2);
+			/* a remote start counting down: the arming stays what was asked for */
+			C.countdown = 3; ui_render(&fb);
+			CHECK(ui_sk_shown[4].on == SK_OFF);
+			ui_key(K_F5); CHECK(C.armed == ARM_TRYCUT && strstr(C.msg, "counting down"));
+			C.countdown = 0;
+			/* Shift colours a key only when it changes it; a Shift key that would be refused is
+			 * greyed out. Idle, a program loaded: every Run key has a second function */
+			C.msg[0] = 0; ui_render(&fb); snap("14a_run_idle");
+			CHECK(ui_sk_alt == 0);
+			U.shift = true; ui_render(&fb); snap("14b_run_idle_shift");
+			CHECK(ui_sk_alt == 0x7f);
+			CHECK(!strcmp(ui_sk_shown[4].label, "Goto line") && ui_sk_shown[4].on != SK_OFF);
+			CHECK(!strcmp(ui_sk_shown[5].label, "Coolant") && (ui_sk_shown[5].on == SK_OFF) == !SET.out_flood);
+			U.screen = SCR_SETTINGS; ui_render(&fb);            /* a page without second functions: only F7 changes */
+			CHECK(ui_sk_alt == 0x40);
+			U.screen = SCR_JOG; ui_render(&fb);                 /* Jog: Home and Drives stay what they are */
+			CHECK(!(ui_sk_alt & 1) && !(ui_sk_alt & 4) && (ui_sk_alt & 2) && (ui_sk_alt & 0x20));
+			U.screen = SCR_RUN; U.shift = false;
+			ui_key(K_F1);
+			CHECK(C.m == M_RUN && C.run_mode == ARM_TRYCUT);
+			ui_render(&fb);                                     /* running: the other way round */
+			CHECK(!strcmp(ui_sk_shown[0].label, "Start") && ui_sk_shown[0].on == SK_OFF);
+			CHECK(!strcmp(ui_sk_shown[1].label, "Pause") && ui_sk_shown[1].on != SK_OFF);
+			ui_key(K_F1); CHECK(C.m == M_RUN && strstr(C.msg, "Already running"));
+			/* running: the arm key is refused, so it is greyed out; Tab reaches two panes, and the
+			 * TAB label counts those (1/2, 2/2), not the jog pane it skips */
+			CHECK(!strcmp(ui_sk_shown[4].label, "TryCut") && ui_sk_shown[4].on == SK_OFF);
+			ui_key(K_F5); CHECK(C.armed == ARM_TRYCUT && strstr(C.msg, "Arming can only change while idle"));
+			CHECK(ui_pane_count() == 2 && ui_pane_pos() == 0 && ui_pane_step(1) == 1 && ui_pane_step(-1) == 1);
+			U.pane[SCR_RUN] = 1;
+			CHECK(ui_pane_count() == 2 && ui_pane_pos() == 1 && ui_pane_step(1) == 0);
+			U.pane[SCR_RUN] = 0;
+			/* the other pages while it runs: the table keys are refused ("In job", "Clear"), a
+			 * file does not load, the WCS menu does not open - all greyed out, all still say why */
+			U.screen = SCR_WORK; U.pane[SCR_WORK] = 0; ui_render(&fb); snap("16a_work_running");
+			CHECK(!strcmp(ui_sk_shown[3].label, "In job") && ui_sk_shown[3].on == SK_OFF);
+			CHECK(!strcmp(ui_sk_shown[4].label, "Clear") && ui_sk_shown[4].on == SK_OFF);
+			CHECK(!strcmp(ui_sk_shown[5].label, "Probe") && ui_sk_shown[5].on != SK_OFF);
+			C.msg[0] = 0; ui_key(K_F5); CHECK(strstr(C.msg, "Program running"));
+			U.shift = true; ui_render(&fb);
+			CHECK(!strcmp(ui_sk_shown[3].label, "Job") && ui_sk_shown[3].on == SK_OFF);
+			U.shift = false;
+			U.screen = SCR_RUN; U.pane[SCR_RUN] = 0;
+			C.msg[0] = 0; ui_key(K_SEL); CHECK(!U.wcssel && strstr(C.msg, "Change the WCS when idle"));
+			C.msg[0] = 0; ui_render(&fb);
+			/* running, with Shift: Start, Pause and Reset stay what they are (not orange), View
+			 * changes, Goto line is greyed out and still says why */
+			C.msg[0] = 0; ui_render(&fb); snap("14c_run_running");
+			U.shift = true; ui_render(&fb); snap("14d_run_running_shift");
+			CHECK(!(ui_sk_alt & 2) && !(ui_sk_alt & 4) && (ui_sk_alt & 8) && (ui_sk_alt & 0x40));
+			CHECK(ui_sk_shown[0].on == SK_OFF && !strcmp(ui_sk_shown[1].label, "Pause") && ui_sk_shown[2].on == SK_OFF);
+			CHECK(!strcmp(ui_sk_shown[4].label, "Goto line") && ui_sk_shown[4].on == SK_OFF);
+			ui_key(K_F5);                                       /* Shift + F5 */
+			CHECK(!U.ed.on && C.m == M_RUN && strstr(C.msg, "Stop the program before choosing a line"));
+			CHECK(!U.shift);
+			for (int i = 0; i < 9000 && C.m == M_RUN && ctl_cur_line() < 150; i++) { fx_run(10); if (i % 10 == 0) ui_render(&fb); }
+			CHECK(C.m == M_RUN && ctl_cur_line() >= 150);
+			ui_render(&fb);
+			ui_key(K_TAB); ui_key(K_ENTER);
+			CHECK(ui_pane() == 1 && U.run_nav);
+			pendant_t q = { .held = true, .axis = -1, .mult = 100 };
+			ui_pendant(&q, 0); C.pend.mult = 100;
+			ui_pendant(&q, 4);                                  /* X100: a hundred lines back */
+			q.held = false; ui_pendant(&q, 0);
+			for (int i = 0; i < 3; i++) ui_key(K_XM);
+			int at = U.prog_line;
+			CHECK(at < ctl_cur_line() - 100 && at > 0);
+			ui_render(&fb);
+			ui_key(K_F2);                                       /* Pause */
+			bool stay = true, held = false;
+			for (int i = 0; i < 300; i++) {
+				fx_run(10); ui_render(&fb);
+				stay = stay && ui_pane() == 1 && U.prog_line == at && U.run_nav && (C.m == M_HOLD || C.m == M_RUN);
+				held = held || C.m == M_HOLD;
+			}
+			CHECK(held && C.m == M_HOLD);
+			CHECK(stay);
+			CHECK(ui_pane() == 1 && U.prog_line == at && !run_following());
+			int bar = 0;                                        /* the stopped line is not what is shown */
+			for (int y = BODY_Y; y < SCR_H - SK_H; y++) bar += fb.px[y * SCR_W + 312] == curc;
+			CHECK(bar == 0);
+			snap("13e_pause_while_browsing");
+			CHECK(!strcmp(ui_sk_shown[0].label, "Start") && ui_sk_shown[0].on != SK_OFF);   /* on hold: both lit */
+			CHECK(!strcmp(ui_sk_shown[1].label, "Stop") && ui_sk_shown[1].on != SK_OFF);
+			/* on hold the arm key is refused too (owner, on the machine), and the Program pane is
+			 * pane 2 of 2 */
+			CHECK(!strcmp(ui_sk_shown[4].label, "TryCut") && ui_sk_shown[4].on == SK_OFF);
+			CHECK(ui_pane_count() == 2 && ui_pane_pos() == 1 && ui_pane_step(1) == 0);
+			/* on hold, with Shift: Start, Stop and Reset are the same keys; Goto line greyed out */
+			C.msg[0] = 0; ui_render(&fb); snap("14e_run_hold");
+			U.shift = true; ui_render(&fb); snap("14f_run_hold_shift");
+			CHECK(!(ui_sk_alt & 1) && !(ui_sk_alt & 2) && !(ui_sk_alt & 4) && (ui_sk_alt & 8));
+			CHECK(!strcmp(ui_sk_shown[0].label, "Start") && ui_sk_shown[0].on != SK_OFF);
+			CHECK(!strcmp(ui_sk_shown[4].label, "Goto line") && ui_sk_shown[4].on == SK_OFF);
+			ui_key(K_F5);
+			CHECK(!U.ed.on && C.m == M_HOLD && U.prog_line == at && strstr(C.msg, "Stop the program before choosing a line"));
+			ui_render(&fb);
+			ui_key(K_YM); CHECK(U.prog_line == at + 1);         /* still browsing */
+
+			/* TryCut: the spindle key is the operator's, on hold and running (M3 / M5 do nothing
+			 * there); over the API it stays refused */
+			CHECK(!C.spindle && ui_spindle_sk().on != SK_OFF);
+			ui_key(K_F6); CHECK(C.spindle && C.m == M_HOLD);
+			ui_key(K_F6); CHECK(!C.spindle);
+			ui_key(K_F6); CHECK(C.spindle);
+			CHECK(can(C_SPINDLE, NULL, SRC_API) != NULL);
+			ui_key(K_F1);                                       /* Start: on, the spindle stays as set */
+			CHECK(C.m == M_RUN && C.spindle);
+			/* ... and the browsing survives the Start (owner: Pause, then Start, took him off the
+			 * line he was reading): same pane, still browsing, same line */
+			for (int i = 0; i < 100; i++) { fx_run(10); ui_render(&fb); }
+			CHECK(C.m == M_RUN && ui_pane() == 1 && U.run_nav && !run_following() && U.prog_line == at + 1);
+			bar = 0;
+			for (int y = BODY_Y; y < SCR_H - SK_H; y++) bar += fb.px[y * SCR_W + 312] == curc;
+			CHECK(bar == 0);
+			ui_key(K_CANCEL);                                   /* Cancel: back to the running line */
+			CHECK(ui_pane() == 1 && run_following());
+			/* paused while following, the cursor not moved: Start goes to the toolpath */
+			ui_key(K_F2);
+			for (int i = 0; i < 60; i++) { fx_run(10); ui_render(&fb); }
+			CHECK(C.m == M_HOLD && ui_pane() == 1 && U.prog_line == ctl_cur_line());
+			ui_key(K_F1);
+			CHECK(C.m == M_RUN);
+			ui_render(&fb);
+			CHECK(ui_pane() == 0 && !U.run_nav);
+			/* paused on the toolpath, tabbed to the Program pane, the cursor moved away: Start
+			 * stays there, browsing on that line */
+			ui_key(K_F2);
+			for (int i = 0; i < 60; i++) { fx_run(10); ui_render(&fb); }
+			CHECK(C.m == M_HOLD && ui_pane() == 0);
+			ui_key(K_TAB);
+			CHECK(ui_pane() == 1 && U.prog_line == ctl_cur_line());
+			ui_key(K_XM); ui_key(K_XM); ui_key(K_YP);
+			int at2 = U.prog_line;
+			CHECK(at2 == ctl_cur_line() - 21);
+			ui_key(K_ENTER);                                    /* on hold: refused, and nothing moves */
+			CHECK(C.m == M_HOLD && U.prog_line == at2 && strstr(C.msg, "Stop the program before choosing"));
+			ui_key(K_F1);
+			CHECK(C.m == M_RUN);
+			for (int i = 0; i < 50; i++) { fx_run(10); ui_render(&fb); }
+			CHECK(ui_pane() == 1 && U.run_nav && U.prog_line == at2);
+			ui_key(K_CANCEL);
+			CHECK(run_following());
+			ui_key(K_TAB); CHECK(ui_pane() == 0);
+			ui_key(K_F6); CHECK(!C.spindle && C.m == M_RUN);
+			ui_key(K_F6); CHECK(C.spindle && ui_spindle_sk().on != SK_OFF);
+
+			/* Reset does not stop a running program: Pause comes first */
+			int ln = ctl_cur_line();
+			CHECK(run_reset_locked());
+			ui_key(K_F3);
+			CHECK(C.m == M_RUN && strstr(C.msg, "Pause first (F2)") && !C.rewind_ask);
+			for (int i = 0; i < 2000 && C.m == M_RUN && ctl_cur_line() < ln + 5; i++) fx_run(10);
+			CHECK(C.m == M_RUN && ctl_cur_line() >= ln + 5 && C.spindle);   /* it ran on */
+			/* on hold: Reset asks for line 1 straight away, any other key drops the question;
+			 * F2 is Stop there - IDLE, the resume point at the stopped line, the spindle off */
+			ui_key(K_F2);
+			for (int i = 0; i < 300 && C.m != M_HOLD; i++) fx_run(10);
+			CHECK(C.m == M_HOLD && !run_reset_locked() && run_reset_rewinds());
+			ui_key(K_F3);
+			CHECK(C.m == M_HOLD && run_rewind_asking() && strstr(C.msg, "go back to line 1"));
+			ui_render(&fb);
+			snap("13f_hold_reset_asks");
+			ui_key(K_XP);
+			CHECK(C.m == M_HOLD && !C.rewind_ask);
+			ln = ctl_cur_line();
+			ui_key(K_F2);
+			CHECK(C.m == M_IDLE && C.resume_line == ln && ln > 150 && !C.spindle);
+			fx_until_idle(5000);
+			/* ... and Reset twice on hold ends the run at line 1 */
+			U.pane[SCR_RUN] = 0;
+			ui_key(K_F1);
+			CHECK(C.m == M_RUN);
+			for (int i = 0; i < 9000 && C.m == M_RUN && ctl_cur_line() < ln + 3; i++) fx_run(10);
+			ui_key(K_F6); CHECK(C.spindle);
+			ui_key(K_F2);
+			for (int i = 0; i < 300 && C.m != M_HOLD; i++) fx_run(10);
+			CHECK(C.m == M_HOLD);
+			ui_key(K_F3); CHECK(C.m == M_HOLD && run_rewind_asking());
+			ui_key(K_F3);
+			CHECK(C.m == M_IDLE && C.resume_line == -1 && C.work_done == -1 && U.prog_line == 0 && !C.spindle);
+			fx_until_idle(5000);
+
+			/* a spindle switched on by hand goes off when the TryCut finishes, and on an E-stop */
+			const char *sp = "G21 G90 G54\nG0 X10 Y10\nM3 S9000\nG1 X12 F900\nG1 X10\nM5\nG1 X12\nM30\n";
+			arg_t l3 = { .path = "short.nc", .text = sp, .len = strlen(sp) };
+			act(C_LOAD, &l3, SRC_PANEL);
+			ui_key(K_F1);
+			CHECK(C.m == M_RUN && !C.spindle);
+			ui_key(K_F6); CHECK(C.spindle);
+			fx_until_idle(60000);
+			CHECK(C.m == M_IDLE && !C.spindle && C.work_done == C.prog.nlines - 1);
+			C.work_done = -1;
+			ui_key(K_F1);
+			CHECK(C.m == M_RUN);
+			ui_key(K_F6); CHECK(C.spindle);
+			SIM.ext_estop = true; fx_run(30);
+			CHECK(C.m == M_ESTOP && !C.spindle);
+			CHECK(ui_spindle_sk().on == SK_OFF);                /* nothing to switch in an E-stop: greyed out */
+			SIM.ext_estop = false; fx_run(30);
+			act(C_DRIVES_ON, NULL, SRC_PANEL);
+			fx_until_idle(5000);
+			CHECK(C.m == M_IDLE);
+			C.resume_line = -1; C.work_done = -1;
+
+			/* a fresh start with the Program pane's cursor on another line than the start: it
+			 * stays, browsing; with the cursor on the picked resume line it goes to the toolpath */
+			act(C_LOAD, &ld, SRC_PANEL);
+			U.pane[SCR_RUN] = 1; U.prog_line = 40;
+			ui_render(&fb);
+			ui_key(K_F1);
+			CHECK(C.m == M_RUN && ui_pane() == 1 && U.run_nav && U.prog_line == 40);
+			ui_key(K_F2); fx_run(300); ui_key(K_F2);
+			CHECK(C.m == M_IDLE);
+			fx_until_idle(5000);
+			U.pane[SCR_RUN] = 1; U.prog_line = 40;
+			ui_key(K_SEL);
+			CHECK(C.resume_line == 40);
+			ui_key(K_F1);
+			CHECK(C.m == M_RUN && ui_pane() == 0 && !U.run_nav);
+			ui_key(K_F2); fx_run(300); ui_key(K_F2);
+			CHECK(C.m == M_IDLE);
+			fx_until_idle(5000);
+			C.resume_line = -1; C.work_done = -1; U.prog_line = 0;
+
+			/* a real run: the key cannot switch the spindle, running or on hold, and says why */
+			C.armed = ARM_RUN;
+			act(C_LOAD, &ld, SRC_PANEL);
+			ui_key(K_F1);
+			CHECK(C.m == M_RUN && C.run_mode == ARM_RUN);
+			C.spindle = true;                                   /* as after the program's M3 */
+			CHECK(ui_spindle_sk().on == SK_OFF);
+			ui_key(K_F6);
+			CHECK(C.spindle && strstr(C.msg, "The program controls the spindle"));
+			ui_render(&fb);
+			snap("13g_run_reset_spindle_off_keys");
+			ui_key(K_F2);
+			for (int i = 0; i < 300 && C.m != M_HOLD; i++) fx_run(10);
+			CHECK(C.m == M_HOLD);
+			ui_key(K_F6);
+			CHECK(C.spindle && strstr(C.msg, "The program controls the spindle") && ui_spindle_sk().on == SK_OFF);
+			ui_render(&fb);
+			snap("13h_hold_stop_key");
+			ui_key(K_F2);                                       /* Stop */
+			CHECK(C.m == M_IDLE && !C.spindle);
+			fx_until_idle(5000);
+			CHECK(ui_spindle_sk().on != SK_OFF);                /* stopped: the key is free again */
+			ui_key(K_F6); CHECK(C.spindle);
+			ui_key(K_F6); CHECK(!C.spindle);
+			/* stopped, in the Program pane: Cancel goes to the line Start begins from (the resume
+			 * point, else line 1); already on it, Cancel clears the resume point as before */
+			act(C_LOAD, &ld, SRC_PANEL);
+			U.pane[SCR_RUN] = 1; C.resume_line = 120; U.prog_line = 30;
+			ui_render(&fb); snap("15a_stopped_cancel_hint");
+			ui_key(K_CANCEL);
+			CHECK(U.prog_line == 120 && C.resume_line == 120 && strstr(C.msg, "Line 121"));
+			ui_render(&fb); snap("15b_stopped_on_resume_line");
+			ui_key(K_CANCEL);
+			CHECK(U.prog_line == 120 && C.resume_line == -1 && strstr(C.msg, "Resume point cleared"));
+			ui_key(K_CANCEL);
+			CHECK(U.prog_line == 0 && C.resume_line == -1 && strstr(C.msg, "Line 1:"));
+			C.msg[0] = 0;
+			ui_key(K_CANCEL);                                   /* on line 1, nothing to clear */
+			CHECK(U.prog_line == 0 && C.resume_line == -1 && !C.msg[0]);
+			C.resume_line = -1; C.work_done = -1;
+			U.pane[SCR_RUN] = 0; U.rjmode = 0;
+			/* Greyed-out keys follow can(): what a press would be refused for is drawn greyed out,
+			 * on every page. Stopped and idle first: nothing on Run or Jog is */
+			fx_until_idle(5000);
+			ui_render(&fb);
+			CHECK(ui_sk_shown[0].on != SK_OFF && ui_sk_shown[4].on != SK_OFF && ui_pane_count() == 3);
+			U.screen = SCR_JOG; U.pane[SCR_JOG] = 0; ui_render(&fb);
+			CHECK(!strcmp(ui_sk_shown[0].label, "Home") && ui_sk_shown[0].on != SK_OFF);
+			CHECK(!strcmp(ui_sk_shown[1].label, "Goto 0") && (ui_sk_shown[1].on == SK_OFF) == !!can(C_GOTOZERO, NULL, SRC_PANEL));
+			CHECK(ui_sk_shown[2].on != SK_OFF && ui_sk_shown[4].on != SK_OFF && ui_sk_shown[5].on != SK_OFF);
+			ui_key(K_F1); CHECK(U.homesel);                     /* the Home menu: an axis without a switch is greyed out */
+			ui_render(&fb);
+			for (int a = 0; a < NAXES; a++) {
+				arg_t h = { .kind = 1, .axis = a };
+				CHECK((ui_sk_shown[1 + a].on == SK_OFF) == (!SET.ax[a].enabled || !!can(C_HOME, &h, SRC_PANEL)));
+			}
+			CHECK(ui_sk_shown[0].on != SK_OFF && ui_sk_shown[5].on == SK_OFF);
+			ui_key(K_CANCEL); CHECK(!U.homesel);
+			/* drives off: Home, Goto 0 and the spindle are refused; F3 Reset switches them on */
+			CHECK(act(C_DRIVES_OFF, NULL, SRC_PANEL) && C.m == M_OFF);
+			C.msg[0] = 0; ui_render(&fb); snap("16b_jog_drives_off");
+			CHECK(ui_sk_shown[0].on == SK_OFF && ui_sk_shown[1].on == SK_OFF && ui_sk_shown[5].on == SK_OFF);
+			CHECK(!strcmp(ui_sk_shown[2].label, "Reset") && ui_sk_shown[2].on != SK_OFF);   /* F3: drives on */
+			CHECK(ui_sk_shown[3].on != SK_OFF && ui_sk_shown[4].on != SK_OFF);   /* Step and WCS still work */
+			ui_key(K_F1); CHECK(!U.homesel && strstr(C.msg, "Drives are off"));
+			U.shift = true; ui_render(&fb);
+			CHECK(!strcmp(ui_sk_shown[1].label, "Safe Z") && ui_sk_shown[1].on == SK_OFF);
+			U.shift = false;
+			U.screen = SCR_RUN; U.pane[SCR_RUN] = 0; C.msg[0] = 0; ui_render(&fb); snap("16c_run_drives_off");
+			CHECK(!strcmp(ui_sk_shown[0].label, "Start") && ui_sk_shown[0].on == SK_OFF);
+			CHECK(!strcmp(ui_sk_shown[4].label, "TryCut") && ui_sk_shown[4].on != SK_OFF);   /* arming is free */
+			CHECK(ui_sk_shown[5].on == SK_OFF);
+			ui_key(K_F1); CHECK(C.m == M_OFF && strstr(C.msg, "Drives are off"));
+			/* the jog pane there: the modes whose every key is refused do not open */
+			U.pane[SCR_RUN] = 2; U.rjmode = 0; ui_render(&fb);
+			CHECK(!strcmp(ui_sk_shown[3].label, "Zero axis") && ui_sk_shown[3].on == SK_OFF);
+			CHECK(!strcmp(ui_sk_shown[4].label, "Probe·Macro") && ui_sk_shown[4].on == SK_OFF);
+			CHECK(!strcmp(ui_sk_shown[5].label, "Outputs") && ui_sk_shown[5].on != SK_OFF);
+			C.msg[0] = 0; ui_key(K_F4); CHECK(U.rjmode == 0 && strstr(C.msg, "Drives are off"));
+			C.msg[0] = 0; ui_key(K_F5); CHECK(U.rjmode == 0 && strstr(C.msg, "Drives are off"));
+			U.pane[SCR_RUN] = 0;
+			U.screen = SCR_MACROS; ui_render(&fb);
+			CHECK(!strcmp(ui_sk_shown[0].label, "Arm") && ui_sk_shown[0].on == SK_OFF);
+			U.screen = SCR_RUN;
+			ui_key(K_F3); CHECK(C.m == M_IDLE);                 /* Reset: drives on */
+			U.pane[SCR_RUN] = 2; U.rjmode = 0; ui_render(&fb);
+			CHECK(ui_sk_shown[3].on != SK_OFF && ui_sk_shown[4].on != SK_OFF);
+			ui_key(K_F4); CHECK(U.rjmode == 1);
+			ui_key(K_F4); CHECK(U.rjmode == 0);
+			U.pane[SCR_RUN] = 0;
+			/* E-stop: Reset only says "release it", so it is greyed out as well */
+			SIM.ext_estop = true; fx_run(30); ui_render(&fb);
+			CHECK(C.m == M_ESTOP && !strcmp(ui_sk_shown[2].label, "Reset") && ui_sk_shown[2].on == SK_OFF && ui_sk_shown[0].on == SK_OFF);
+			SIM.ext_estop = false; fx_run(30);
+			CHECK(C.m == M_IDLE);
+			/* no program: Start is refused; with Shift too ("from line"), and so is Goto line */
+			C.prog.loaded = false; C.msg[0] = 0; ui_render(&fb); snap("16d_run_no_program");
+			CHECK(!strcmp(ui_sk_shown[0].label, "Start") && ui_sk_shown[0].on == SK_OFF);
+			ui_key(K_F1); CHECK(C.m == M_IDLE && strstr(C.msg, "No program loaded"));
+			U.shift = true; ui_render(&fb);
+			CHECK(ui_sk_shown[0].on == SK_OFF && ui_sk_shown[4].on == SK_OFF && ui_sk_shown[1].on != SK_OFF);
+			U.shift = false;
+			C.prog.loaded = true;
+			/* keys that do nothing where the cursor is: F1-F5 in the probe list, Edit in the
+			 * list of setting categories */
+			U.screen = SCR_WORK; U.pane[SCR_WORK] = 1; ui_render(&fb);
+			for (int i = 0; i < 5; i++) CHECK(ui_sk_shown[i].on == SK_OFF);
+			U.pane[SCR_WORK] = 0; ui_render(&fb);
+			CHECK(ui_sk_shown[0].on != SK_OFF && ui_sk_shown[1].on != SK_OFF && ui_sk_shown[4].on != SK_OFF);
+			int sp0 = U.pane[SCR_SETTINGS];
+			U.screen = SCR_SETTINGS; U.pane[SCR_SETTINGS] = 0; ui_render(&fb);
+			CHECK(!strcmp(ui_sk_shown[2].label, "Edit") && ui_sk_shown[2].on == SK_OFF && ui_sk_shown[0].on != SK_OFF);
+			U.pane[SCR_SETTINGS] = sp0;
+			U.screen = SCR_RUN; U.pane[SCR_RUN] = 0; C.msg[0] = 0;
+		}
+		SET.remote_start = rs0;
+		C.armed = armed0; U.view.iso = iso0; U.view.saver = sav0;
+		C.resume_line = -1; C.work_done = -1;
+	}
 	/* HMI message (net/api_message.h): posted over the API, boxed on every screen, Shift+F7
 	 * acknowledges it - and only that, not the usual "back to the last screen" */
 	{
@@ -463,6 +962,39 @@ void test_ui(void)
 		char big[800]; memset(big, 'x', sizeof big); memcpy(big, "{\"text\":\"", 9); memcpy(big + sizeof big - 3, "\"}", 3);
 		CHECK(api_message("POST", big, o, sizeof o) == 400 && HMSG.acked);   /* too long: refused, the old record stays */
 		CHECK(api_message("DELETE", NULL, o, sizeof o) == 200 && HMSG.id == 0);
+	}
+
+	/* Files: folders on top, then programs; into a folder and back; only a program that loads
+	 * goes to the Run page (user 2026-11-07) */
+	{
+		mkdir("fsrc", 0755); mkdir("fsrc/parts", 0755); mkdir("fsrc/parts/old", 0755); mkdir("fsrc/Archive", 0755);
+		FILE *f;
+		f = fopen("fsrc/b.nc", "w"); fputs("G21 G90\nG0 X1\nM30\n", f); fclose(f);
+		f = fopen("fsrc/a.nc", "w"); fputs("G21 G90\nG0 X2\nM30\n", f); fclose(f);
+		f = fopen("fsrc/readme", "w"); fputs("not g-code\n", f); fclose(f);
+		f = fopen("fsrc/parts/bad.nc", "w"); fputs("G21\nG84 X1 Z-1 R1\n", f); fclose(f);
+		f = fopen("fsrc/parts/good.nc", "w"); fputs("G21 G90\nG0 X3\nG5.1 Q1\nM30\n", f); fclose(f);   /* loads with a warning */
+		const char *was = UI_SRC_DIRS[0];
+		UI_SRC_DIRS[0] = "fsrc";
+		U.src = 0; U.files_sub[0] = 0; U.files_all = false; U.files_idx = 0;
+		ui_goto(SCR_FILES);
+		CHECK(U.nfiles == 4 && U.fdir[0] && !strcmp(U.files[0], "Archive") && U.fdir[1] && !strcmp(U.files[1], "parts")
+			&& !U.fdir[2] && !strcmp(U.files[2], "a.nc") && !strcmp(U.files[3], "b.nc"));   /* "readme" only with F5 */
+		U.files_idx = 1; ui_key(K_SEL);                  /* into parts */
+		CHECK(!strcmp(U.files_sub, "parts") && U.screen == SCR_FILES);
+		CHECK(U.nfiles == 4 && !strcmp(U.files[0], "..") && !strcmp(U.files[1], "old") && !strcmp(U.files[2], "bad.nc"));
+		snap("31_files_folder");
+		U.files_idx = 2; ui_key(K_SEL);                  /* a refused program: stays here, the reason shown */
+		CHECK(U.screen == SCR_FILES && !C.load_ok && strstr(C.msg, "Load failed"));
+		U.files_idx = 3; ui_key(K_SEL);                  /* loads (with a warning): to the Run page */
+		CHECK(U.screen == SCR_RUN && C.load_ok && !strcmp(C.prog.name, "good.nc") && C.prog.warn[0]);
+		ui_goto(SCR_FILES);
+		CHECK(!strcmp(U.files_sub, "parts"));            /* still in the folder it loaded from */
+		U.files_idx = 1; ui_key(K_SEL); CHECK(!strcmp(U.files_sub, "parts/old") && U.nfiles == 1);
+		ui_key(K_CANCEL); CHECK(!strcmp(U.files_sub, "parts") && U.files_idx == 1);   /* back, on the folder it came from */
+		U.files_idx = 0; ui_key(K_SEL); CHECK(U.files_sub[0] == 0 && U.files_idx == 1);   /* ".." */
+		ui_key(K_CANCEL); CHECK(U.files_sub[0] == 0);     /* at the root Cancel does nothing here */
+		U.files_sub[0] = 0; UI_SRC_DIRS[0] = was; ui_scan_files();
 	}
 	free(fb.px);
 }

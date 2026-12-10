@@ -15,9 +15,9 @@ typedef enum {
 extern const char *const KEY_NAMES[K__N];      /* "F1", "TAB", ... (API / host panel) */
 pkey_t key_by_name(const char *s);
 
-typedef enum { SCR_RUN, SCR_JOG, SCR_FILES, SCR_WORK, SCR_TOOLS, SCR_SETTINGS, SCR_MACROS, SCR_IO, SCR__N } scr_t;
+typedef enum { SCR_RUN, SCR_JOG, SCR_FILES, SCR_WORK, SCR_TOOLS, SCR_SETTINGS, SCR_MACROS, SCR_IO, SCR_CUSTOM, SCR__N } scr_t;
 
-#define MAXFILES 64
+#define MAXFILES 256
 typedef struct {
 	scr_t screen, last_screen;
 	int pane[SCR__N];
@@ -37,11 +37,17 @@ typedef struct {
 	int macro, prog_line, files_idx, src, wcs_row, wcs_col, probe, tool_row, tool_col, grp, item, jog_field, step;
 	struct { bool iso, saver, auto_saver; int throttle; double yaw, pitch, zoom, panx, pany; } view;
 	char files[MAXFILES][160]; int nfiles;
+	bool fdir[MAXFILES];                 /* Files: that entry is a folder (folders first, ".." on top in a sub-folder) */
+	char files_sub[200];                 /* Files: the folder shown, under the source's root ("" = the root) */
 	bool files_all;                      /* Files F5: every file, not only the G-code extensions (user 2026-11-02) */
 	/* pendant */
 	bool held; uint64_t held_t; int held_counts, wheel_rem;
 	int32_t wheel_total;
 	uint32_t keys_raw;                   /* panel keys held right now, bit = pkey_t (I/O screen) */                 /* raw wheel counts since start (I/O screen, API) */
+	/* Run page, third pane (the DRO): jog with the arrows; F4 zero, F5 probe + macros, F6 outputs */
+	int rjmode;                          /* 0 jog, 1 zero axis, 2 probe + macros, 3 outputs */
+	bool run_nav;                        /* Program pane while running: browsing (Enter), not following the run */
+	struct { bool on, ask; int axis, dir; uint32_t seq; } dp;   /* a directional probe on its way / its value asked */
 	uint64_t last_render;
 	bool dirty;
 } ui_t;
@@ -71,7 +77,14 @@ enum { LED_START = 1, LED_PAUSE = 2, LED_RESET = 4, LED_SPINDLE = 8, LED_SHIFT =
 #define BODY_Y TOP_H
 #define BODY_H (SCR_H - TOP_H - SK_H)
 
-typedef struct { const char *label, *sub; uint16_t subc; } sk_t;   /* subc 0 = the usual dim colour */
+/* subc 0 = the usual dim colour. on = the key's mode or menu is active: the whole key is drawn
+ * orange instead of "on" in the second line (owner 2026-11-08). Not for machine states such as
+ * the spindle or an output, which have their LED or their own on/off. */
+typedef struct { const char *label, *sub; uint16_t subc; uint8_t on; } sk_t;
+extern sk_t ui_sk_shown[7];                                /* the soft keys as last drawn (tests) */
+extern uint8_t ui_sk_alt;                                  /* bit i: Shift is on and changes soft key i (drawn orange) */
+#define SK_OFF 2                                           /* sk_t.on: the key does nothing right now - drawn greyed out */
+#define COL_ACTIVE RGB(0xd8, 0x74, 0x10)                   /* an active soft key or side button */
 int ui_pane(void);                                 /* index of the focused pane */
 int ui_npanes(scr_t s);
 const char *ui_pane_name(scr_t s, int i);
@@ -86,6 +99,7 @@ void ui_editor_render(fb_t *fb);
 void ui_view_render(fb_t *fb, int x, int y, int w, int h, bool mini);
 bool ui_view_key(pkey_t k);
 void ui_scan_files(void);
+void ui_files_path(char *out, size_t n, const char *name);   /* source root / folder / name */
 
 /* per screen */
 void run_render(fb_t *fb);  void run_key(pkey_t k, bool sh);  void run_sk(sk_t sk[7]);
@@ -97,7 +111,34 @@ void tools_render(fb_t *fb); void tools_key(pkey_t k, bool sh); void tools_sk(sk
 void set_render(fb_t *fb);  void set_key(pkey_t k, bool sh);  void set_sk(sk_t sk[7]);
 void macros_render(fb_t *fb); void macros_key(pkey_t k, bool sh); void macros_sk(sk_t sk[7]);
 void io_render(fb_t *fb);    void io_key(pkey_t k, bool sh);    void io_sk(sk_t sk[7]);
+void custom_render(fb_t *fb); void custom_key(pkey_t k, bool sh); void custom_sk(sk_t sk[7]);
+bool custom_owns(pkey_t k);  /* Custom moves takes Tab / Shift / Mode (its step keys) */
+bool custom_own_keys(void);  /* its six step buttons take the side keys (no standard hints) */
 void run_goto_list(fb_t *fb);
+bool jog_key_axis(pkey_t k, int *axis, int *dir);   /* X- X+ Y+ Y- Cancel(Z+) Enter(Z-) Select(A+) Modify(A-) */
+bool run_jog_allowed(void);  /* the Run page's jog pane: only while no program runs */
+bool run_jog_pane(void);     /* on the Run page, in its jog pane */
+bool run_following(void);    /* running and not browsing: the Program pane follows the running line */
+bool run_rewind_asking(void); /* "back to line 1?" is waiting for the second Reset */
+void run_rewind_press(void);  /* Reset when stopped, or on a paused program: asks, the second press goes to line 1 */
+bool run_reset_locked(void);  /* a program is running: the panel's Reset does nothing, Pause comes first */
+bool run_reset_rewinds(void); /* a program is paused: Reset asks "back to line 1?" instead of stopping */
+sk_t ui_spindle_sk(void);     /* the Spindle soft key: greyed out where the key is refused */
+sk_t ui_coolant_sk(void);     /* the Coolant soft key, the same way */
+/* a soft key's .on for a key that sends this command: SK_OFF where can() refuses the press,
+ * so the greyed-out keys and the refusals cannot drift apart */
+uint8_t ui_sk_can(cmd_t c, const arg_t *a);
+uint8_t ui_sk_macro(void);    /* ... for a key that arms or runs a macro (the state only) */
+const char *ui_wcs_why(void); /* why the active work offset cannot change now, or NULL */
+const char *run_arm_why(void); /* why Run / TryCut / Simulate cannot change now, or NULL */
+void ui_home_menu(void);      /* open the Home menu, or say why homing is refused */
+void ui_wcs_menu(void);       /* open the WCS menu, or say why the WCS stays */
+/* the panes Tab reaches right now (Run's jog pane is not one while a program runs) */
+bool ui_pane_open(scr_t s, int i);
+int ui_pane_count(void);      /* how many of them */
+int ui_pane_pos(void);        /* the focused pane's place among them, from 0 */
+int ui_pane_step(int d);      /* the pane Tab (d = 1) or Shift+Tab (d = -1) goes to */
+void run_probe_poll(void);   /* a directional probe done: ask the value of the touch point */
 bool ui_edit_modal(void);                           /* an edit dialog is up: the pendant never jogs */
 int ui_pend_axis(void);
 /* not running: the line picked in the listing (scrolled to, or the resume point); -1 = none.

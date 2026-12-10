@@ -47,6 +47,10 @@ typedef struct {
 	bool lim_active[NAXES];
 	int lim_dir[NAXES];            /* per axis: 0 free, +1/-1 tripped moving that way, 2 = active, direction unknown */
 	bool spindle; double rpm; int coolant;
+	uint8_t out_manual;            /* OUT1..3 switched by hand (Run, jog pane, F6 Outputs): the ones with no function */
+	uint32_t probe_seq;            /* +1 for every probe result (probe_last) */
+	uint32_t load_seq;             /* +1 for every program loaded */
+	uint64_t jog_press_ms[NAXES];  /* when a jog key was pressed (the held key's ramp) */
 	int armed, run_mode;
 	program_t prog;
 	gc_t gc; bool feeding;
@@ -56,10 +60,30 @@ typedef struct {
 	/* tool change at an M6 (Settings > Tool change). The feeder waits at the M6 (feed_wait)
 	 * until it has been dealt with: by hand (TC_GOING to the change position, then M_TOOL),
 	 * by a macro (TC_MACRO: its moves run as part of the program), or skipped */
-	enum { TC_NONE, TC_GOING, TC_MACRO } tc_state;
+	enum { TC_NONE, TC_GOING, TC_MACRO, TC_MEASURE } tc_state;
 	int tc_tool;
 	bool tc_confirm;                /* Start pressed once in M_TOOL: the return move is shown */
+	/* tool setter (Settings > Tool change). The way bCNC / CNCjs / BitSetter-style setups do
+	 * it: measure the tool in the spindle (unless measured since the work Z was last set),
+	 * change, measure the new one, shift every work Z by the difference. ts_ref = where the
+	 * tool the work Z offsets belong to triggers the setter (machine Z); it holds while those
+	 * offsets are unchanged and the machine stays homed */
+	bool tc_setter, tc_measured;    /* this change uses the setter / the new tool has been measured */
+	struct { int phase, why; double lift; uint64_t t0; } ts;   /* phase 0 idle, 1 going there, 2 probing, 3 back up; why TS_*;
+	                                                              lift = the machine Z it travels at; t0 = start (spin-down wait) */
+	bool ts_ref_ok; double ts_ref, ts_ref_z[NWCS];
 	bool feed_wait;
+	/* probing (G31 / G38.x): the feeder also waits at a probing move until the motion has
+	 * stopped - at the touch, or at its end - and the program continues from where it is */
+	/* queued = false: the probing move waits (op) until all motion before it has played out,
+	 * then the input is checked BEFORE any of it reaches the FPGA (test manager, local-57:
+	 * "already touching" first moved Z 0.08 mm) */
+	struct { int kind, line; bool queued, hit; double at[NAXES]; gc_op_t op; } probe;
+	struct { bool valid, hit; double at[NAXES]; } probe_last;   /* the last result (machine), for the screen / API */
+	char probe_note[64];            /* this run's last probe result, shown with "Finished" (owner: it was gone at once) */
+	bool probe_was;                 /* the probe input last tick (a touch while jogging stops the jog) */
+	struct { int axis, dir; } probe_block;   /* the wheel: blocked that way after a touch, until dead-man/axis changes (axis -1: none) */
+	uint64_t probe_chg_ms;          /* when the probe input last changed (a bouncing contact settles first) */
 	double tc_off[NWCS][NAXES];     /* work offsets when the change began (Z touch-off = new tool length) */
 	char *tc_text; gc_t tc_gc;      /* the tool-change macro, expanded */
 	int resume_line, work_done;
@@ -74,7 +98,7 @@ typedef struct {
 	int touch_axis, touch_dir;     /* last touch-off (same key again = 0) */
 	bool touched[NAXES];
 	int countdown; uint64_t countdown_t;
-	char msg[160]; bool msg_bad; uint64_t msg_t;
+	char msg[160]; bool msg_bad; uint64_t msg_t; uint32_t msg_ms;   /* msg_ms: how long it shows (0 = default) */
 	char pause_msg[96];
 	bool hold_move;                 /* HOLD of a move (Goto 0, Safe Z), not of a program: Start resumes it */
 	char move_name[48];             /* the move in progress, shown on the Run page */
@@ -111,8 +135,14 @@ void ctl_motion_only(double dt);   /* stream the planned motion + FPGA heartbeat
 const char *can(cmd_t c, const arg_t *a, src_t src);   /* NULL = allowed, else why not */
 bool act(cmd_t c, const arg_t *a, src_t src);
 bool ctl_busy(void);                                   /* RUN HOLD HOMING MOVE PROBING */
+/* tool setter: TS_REF measures the tool in now (Work > Probe), TS_OLD / TS_NEW the tools of an M6 */
+enum { TS_REF = 1, TS_OLD, TS_NEW };
+const char *ctl_setter_why_not(void);                  /* NULL = probe input set and homed */
+bool ctl_setter_ref_ok(void);                          /* the tool in now is measured for the current work Z */
+void ctl_setter_start(int why);
 void ctl_toast(bool bad, const char *fmt, ...);
-void ctl_run_start_assumed(void);                     /* run_start = what the load assumes */
+void ctl_run_start_assumed(void);
+bool ctl_probe_active(void);                           /* the probe input reads touched (false: none set) */                     /* run_start = what the load assumes */
 void ctl_run_start_at(int wcs, double out[NAXES]);    /* the program's start on part wcs (machine) */
 bool ctl_axis_range(int axis, double *lo, double *hi);   /* soft + bench limits in force; false = none */
 double ctl_trycut_z(void);                             /* TryCut: clearance level above the work plane */

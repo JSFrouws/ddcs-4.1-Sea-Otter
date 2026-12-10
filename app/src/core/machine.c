@@ -25,8 +25,9 @@ static const uint32_t ALLOW[M__N] = {
 	[M_MOVE]    = B(C_PAUSE) | B(C_STOP) | B(C_ESTOP_IN) | B(C_LIMIT_HIT) | B(C_DONE) | B(C_OVERRIDE),
 	[M_HOMING]  = B(C_PAUSE) | B(C_STOP) | B(C_ESTOP_IN) | B(C_DONE),
 	[M_PROBING] = B(C_PAUSE) | B(C_STOP) | B(C_ESTOP_IN) | B(C_DONE),
-	[M_RUN]     = B(C_PAUSE) | B(C_STOP) | B(C_OVERRIDE) | B(C_ESTOP_IN) | B(C_LIMIT_HIT) | B(C_DONE) | B(C_COOLANT) | B(C_TOOL_READY),
-	[M_HOLD]    = B(C_START) | B(C_STOP) | B(C_OVERRIDE) | B(C_ESTOP_IN) | B(C_COOLANT),
+	[M_RUN]     = B(C_PAUSE) | B(C_STOP) | B(C_OVERRIDE) | B(C_ESTOP_IN) | B(C_LIMIT_HIT) | B(C_DONE) | B(C_COOLANT) | B(C_TOOL_READY) |
+	              B(C_SPINDLE),                        /* the spindle: by hand in a TryCut only, see can() */
+	[M_HOLD]    = B(C_START) | B(C_STOP) | B(C_OVERRIDE) | B(C_ESTOP_IN) | B(C_COOLANT) | B(C_SPINDLE),
 	[M_LIMIT]   = B(C_JOG) | B(C_HOME) | B(C_STOP) | B(C_DRIVES_OFF) | B(C_ESTOP_IN) | B(C_LIMIT_CLEAR) | B(C_LIMIT_HIT) |
 	              B(C_EDIT_TABLE) | B(C_EDIT_SETTING) | B(C_OVERRIDE) | B(C_LOAD),
 	[M_TOOL]    = B(C_JOG) | B(C_TOUCHOFF) | B(C_START) | B(C_PAUSE) | B(C_STOP) | B(C_ESTOP_IN) | B(C_LIMIT_HIT) |
@@ -41,7 +42,7 @@ static const char *const WHY[M__N] = {
 	[M_HOMING] = "Homing in progress - Reset stops it",
 	[M_PROBING] = "Probing in progress - Reset stops it",
 	[M_RUN] = "Program running - directional controls are locked (Pause, Reset, overrides)",
-	[M_HOLD] = "On hold - Start resumes, Reset stops; jogging stays locked",
+	[M_HOLD] = "On hold - Start resumes, Stop ends the run; jogging stays locked",
 	[M_LIMIT] = "Limit switch active - jog off it first (other axes are free)",
 	[M_TOOL] = "Tool change - jog / touch off, Start goes back to the program, Reset stops it",
 };
@@ -54,7 +55,7 @@ void ctl_toast(bool bad, const char *fmt, ...)
 	va_start(ap, fmt);
 	vsnprintf(C.msg, sizeof C.msg, fmt, ap);
 	va_end(ap);
-	C.msg_bad = bad; C.msg_t = now_ms();
+	C.msg_bad = bad; C.msg_t = now_ms(); C.msg_ms = 0;
 }
 
 double ctl_work(int a) { return C.mo.pos[a] - WD.wcs[WD.active].off[a]; }
@@ -146,12 +147,20 @@ const char *can(cmd_t c, const arg_t *a, src_t src)
 	if (!a) a = &none;
 	if (src == SRC_API && !SET.api) return "API is switched off (Settings > API)";
 	if (!(ALLOW[C.m] & B(c))) return WHY[C.m];
+	if (C.m == M_TOOL && C.ts.phase && (c == C_JOG || c == C_TOUCHOFF || c == C_START))
+		return "Measuring the tool on the tool setter - Reset stops it";
 	switch (c) {
 	case C_START:
 		if (src == SRC_API && !SET.remote_start) return "remote START is switched off on the panel (Settings > API) (403)";
 		if (C.m == M_IDLE && !C.prog.loaded) return "No program loaded - Files > Load";
 		if (C.m == M_IDLE && !motion_idle(&C.mo)) return "Wait for the jog to finish";
 		if (C.m == M_IDLE && C.armed != ARM_SIM) { const char *w = program_outside(); if (w) return w; }
+		/* G53 / G28 go to MACHINE coordinates, which mean nothing until the machine is homed:
+		 * G53 G0 Z0 (a CAM post's retract) could just as well move down. Simulate still runs */
+		if (C.m == M_IDLE && C.armed != ARM_SIM && !C.homed && C.prog.mc_line >= 0) {
+			snprintf(why, sizeof why, "Line %d moves in machine coordinates (G53/G28) - home first", C.prog.mc_line + 1);
+			return why;
+		}
 		if (C.m == M_HOLD) for (int k = 0; k < NAXES; k++) if (C.lim_dir[k]) return "A limit switch is active - Reset, then jog off it";
 		if (C.m == M_TOOL) {
 			if (!motion_idle(&C.mo)) return "Wait for the jog to finish";
@@ -168,6 +177,9 @@ const char *can(cmd_t c, const arg_t *a, src_t src)
 		}
 		break;
 	case C_JOG: {
+		/* the wheel after a probe touch: that axis, that way, stays blocked until the dead-man
+		 * is released or the axis switch moves (owner, local-78). Keys may move again. */
+		if (a->kind == 1 && a->axis == C.probe_block.axis && a->dir == C.probe_block.dir) return "Probe touched - jog stopped";
 		int ld = a->axis >= 0 && a->axis < NAXES ? C.lim_dir[a->axis] : 0;
 		if ((ld == 1 || ld == -1) && a->dir == ld) {
 			snprintf(why, sizeof why, "%c%c blocked by its limit switch - %c%c and the other axes are free",
@@ -183,7 +195,33 @@ const char *can(cmd_t c, const arg_t *a, src_t src)
 	case C_PAUSE:
 		if (C.m == M_TOOL && motion_idle(&C.mo)) return "Nothing to pause";
 		break;
-	case C_PROBE: return "No probe input is configured on this machine";
+	case C_SPINDLE:
+		/* while a program runs or holds (owner 2026-12-09): in a TryCut the program's M3 / M5 do
+		 * nothing, so the spindle key is the operator's; in a real run the key must not be able
+		 * to stop the spindle under a cut. Panel only: over the API it is refused as before. */
+		if (C.m == M_RUN || C.m == M_HOLD) {
+			if (src != SRC_PANEL || C.hold_move) return WHY[C.m];
+			if (C.macro_on || C.run_mode != ARM_TRYCUT)
+				return "The program controls the spindle during a run - by hand only in a TryCut, or after Pause and Stop";
+		}
+		break;
+	case C_PROBE: {
+		if (!a->path) {                                   /* no macro: kind = a built-in routine, 1 = tool length on the fixed setter */
+			if (a->kind != 1) return "Only Tool length (fixed sensor) is built in - the others are probe macros";
+			if (!SET.setter) return "Tool setter is off (Settings > Tool change > Tool setter)";
+			if (C.spindle) return "Switch the spindle off first - the tool goes onto the setter";
+			const char *w = ctl_setter_why_not();
+			if (w) { snprintf(why, sizeof why, "Tool setter: %s", w); return why; }
+			if (!motion_idle(&C.mo)) return "Wait for the jog to finish";
+			break;
+		}
+		static macro_t m;
+		if (!SET.probe_port) return "No probe input set (Settings > Probe > Probe input)";
+		if (macro_find(a->path, &m)) return "No such probe macro (see the Macros page)";
+		if (!motion_idle(&C.mo)) return "Wait for the jog to finish";
+		if (m.needs_homed && !C.homed) { snprintf(why, sizeof why, "%s: home first - it uses machine coordinates", m.name); return why; }
+		break;
+	}
 	case C_GOTOZERO: {
 		if (!motion_idle(&C.mo)) return "Wait for the jog to finish";
 		double t[NAXES];
@@ -197,6 +235,7 @@ const char *can(cmd_t c, const arg_t *a, src_t src)
 	}
 	case C_MACRO: {
 		static macro_t m;
+		if (a->text) { if (!motion_idle(&C.mo)) return "Wait for the jog to finish"; break; }   /* a program made on the panel (Custom moves) */
 		if (!a->path || macro_find(a->path, &m)) return "No such macro (see the Macros page)";
 		if (!motion_idle(&C.mo)) return "Wait for the jog to finish";
 		if (m.needs_homed && !C.homed) { snprintf(why, sizeof why, "%s: home first - it uses machine coordinates", m.name); return why; }
@@ -215,7 +254,6 @@ static mstate_t next_state(cmd_t c, mstate_t f)
 	case C_DRIVES_ON: return M_IDLE;
 	case C_DRIVES_OFF: return M_OFF;
 	case C_HOME: return M_HOMING;
-	case C_PROBE: return M_PROBING;
 	case C_GOTOZERO: return M_MOVE;
 	case C_START: return f == M_HOLD && C.hold_move ? M_MOVE : M_RUN;
 	case C_PAUSE: return f == M_RUN || f == M_MOVE ? M_HOLD : f == M_TOOL ? M_TOOL : M_IDLE;
@@ -229,13 +267,16 @@ static mstate_t next_state(cmd_t c, mstate_t f)
 
 static double sim_saved_pos[NAXES];
 
-static void all_off(void) { C.spindle = false; C.coolant = 0; }
+static void all_off(void) { C.spindle = false; C.coolant = 0; C.out_manual = 0; }
 
 /* no tool change in progress any more (program started, stopped, finished, E-stop, limit) */
 static void tc_clear(void)
 {
 	C.tc_state = TC_NONE; C.tc_confirm = false; C.feed_wait = false;
+	C.probe.kind = 0;
 	free(C.tc_text); C.tc_text = NULL;
+	C.tc_setter = C.tc_measured = false;
+	C.ts.phase = C.ts.why = 0;
 }
 
 bool ctl_wcs_fixed(int i) { return C.prog.loaded && i >= 0 && i < NWCS && (C.prog.code_wcs >> i & 1); }
@@ -293,7 +334,7 @@ static void tc_resume(void)
 		double dz = WD.wcs[src].off[AX_Z] - C.tc_off[src][AX_Z];
 		for (int k = 0; k < NWCS; k++)
 			if (ctl_wcs_in_job(k) && fabs(WD.wcs[k].off[AX_Z] - C.tc_off[k][AX_Z]) < 1e-9) { WD.wcs[k].off[AX_Z] += dz; shifted++; }
-		if (shifted) ctl_toast(false, "New tool length: Z %+.3f mm applied to the %d other part%s of the job too", dz, shifted, shifted > 1 ? "s" : "");
+		if (shifted) ctl_toast(false, "New tool length: Z %+.3f mm also applied to %d other part%s", dz, shifted, shifted > 1 ? "s" : "");
 	}
 	workdata_save(C.wd_path);
 	double t[NAXES], via;
@@ -334,11 +375,11 @@ static void start_program(src_t src)
 {
 	C.run_from = C.resume_line > 0 ? C.resume_line : 0;   /* the view shows what was skipped */
 	gc_begin(&C.gc, C.prog.text, C.prog.len, C.mo.pos);
-	C.gc.apply_g10 = C.armed != ARM_SIM;
+	C.gc.apply_g10 = C.armed == ARM_RUN;              /* TryCut: Z fixed, probing assumed - nothing it measures is real */
 	C.run_mode = C.armed;
 	int jobs = ctl_job_parts(), keep = ctl_resume_part();
 	if (C.prog.multi_wcs && WD.wcs[0].job + WD.wcs[1].job + WD.wcs[2].job + WD.wcs[3].job + WD.wcs[4].job + WD.wcs[5].job > 0)
-		ctl_toast(false, "This program switches G54-G59 itself: it runs once, the JOB marks are ignored");
+		ctl_toast(false, "Program sets G54-G59 itself: runs once, JOB marks ignored");
 	C.job_idx = -1; C.job_seg = 0;
 	tc_clear();
 	if (jobs > 1) {                                   /* multi-part job: first JOB fixture */
@@ -387,7 +428,7 @@ static void start_program(src_t src)
 			motion_move_to(&C.mo, p, 0, true);
 		}
 		ctl_toast(false, "%s%s", src == SRC_API ? "Started by agent - " : "",
-			C.armed == ARM_RUN ? "Program started" : C.armed == ARM_TRYCUT ? "TryCut: spindle off, Z fixed at the clearance level" : "Simulating - no motion");
+			C.armed == ARM_RUN ? "Program started" : C.armed == ARM_TRYCUT ? "TryCut: spindle off, Z at clearance" : "Simulating - no motion");
 	}
 }
 
@@ -450,7 +491,8 @@ static void effect(cmd_t c, const arg_t *a, mstate_t from, src_t src)
 	switch (c) {
 	case C_JOG:
 		C.tc_confirm = false;                           /* the return move shown is out of date */
-		if (a->cont) motion_jog_cont(&C.mo, a->axis, a->dir);
+		if (a->kind == 2) { motion_jog_key(&C.mo, a->axis, a->dir, a->dist); C.jog_press_ms[a->axis] = now_ms() - (a->dist > 0 ? 0 : (uint64_t)(JOG_HOLD_S * 1000)); }   /* a jog key: step, held = ramped (owner 2026-11-08) */
+		else if (a->cont) motion_jog_cont(&C.mo, a->axis, a->dir);
 		else if (a->kind == 1) motion_nudge(&C.mo, a->axis, a->dir * a->dist);
 		else {
 			double t[NAXES], lo, hi;
@@ -466,8 +508,21 @@ static void effect(cmd_t c, const arg_t *a, mstate_t from, src_t src)
 		if (a->dist || a->cont) C.mo.last_dir[a->axis] = a->dir;
 		break;
 	case C_TOUCHOFF: {
-		bool edge = (a->axis == AX_X || a->axis == AX_Y) && SET.edge_dia > 0;
 		bool again = C.touch_axis == a->axis && C.touch_dir == a->dir;
+		if (a->kind == 1) {                              /* Run, jog pane, F4 Zero axis (user 2026-11-08): 0 first, */
+			double R = WD.loaded_tool >= 1 && WD.loaded_tool <= NTOOLS ? WD.tool[WD.loaded_tool - 1].dia / 2 : 0;   /* the same key again: the tool's radius */
+			bool side = again && (a->axis == AX_X || a->axis == AX_Y);
+			double target = side ? -a->dir * R : 0;
+			w->off[a->axis] = C.mo.pos[a->axis] - target;
+			C.touched[a->axis] = true;
+			C.touch_axis = side ? -1 : a->axis; C.touch_dir = a->dir;
+			if (side && R <= 0) ctl_toast(true, "%c = 0: T%d has no diameter (Tools)", AXIS_CH[a->axis], WD.loaded_tool);
+			else ctl_toast(false, "G%d %c = %.*f%s", 54 + WD.active, AXIS_CH[a->axis], SET.pos_dec, target,
+				side ? " (tool radius)" : a->axis <= AX_Y ? " - same key again: the tool radius" : "");
+			workdata_save(C.wd_path);
+			break;
+		}
+		bool edge = (a->axis == AX_X || a->axis == AX_Y) && SET.edge_dia > 0;
 		double target = (!edge || again) ? 0 : -a->dir * SET.edge_dia / 2;
 		w->off[a->axis] = C.mo.pos[a->axis] - target;
 		C.touched[a->axis] = true;
@@ -490,14 +545,35 @@ static void effect(cmd_t c, const arg_t *a, mstate_t from, src_t src)
 		ctl_toast(false, "G%d: Z up to safe height, then XY to 0", 54 + WD.active);
 		break;
 	}
+	case C_PROBE:                                        /* a probe routine is a macro: armed, Start runs it */
+		if (!a->path) {                                   /* but tool length on the fixed setter is built in, and goes at once */
+			ctl_setter_start(TS_REF);
+			ctl_toast(false, "Measuring the tool in the spindle on the tool setter");
+			break;
+		}
+		/* fall through */
 	case C_MACRO: {
 		/* arm: the macro becomes the program on the Run page; Start runs it, Pause holds it,
 		 * Reset stops it - and the operator's own program comes back afterwards */
 		macro_t m;
-		if (macro_find(a->path, &m)) break;
-		macro_end();
 		program_t p;
-		if (!macro_load(m.path, m.name, &p)) break;
+		if (a->text) {                                   /* Custom moves: the text as it is, no file, no {placeholders} */
+			memset(&m, 0, sizeof m);
+			snprintf(m.name, sizeof m.name, "%s", a->path ? a->path : "Custom moves");
+			memset(&p, 0, sizeof p);
+			if (program_load_text(&p, m.name, a->text, a->len)) {
+				C.load_err_line = p.err_line;
+				ctl_toast(true, "%s: line %d: %s", m.name, p.err_line + 1, p.err);
+				program_free(&p);
+				break;
+			}
+			C.load_err_line = -1;
+			macro_end();
+		} else {
+			if (macro_find(a->path, &m)) break;
+			macro_end();
+			if (!macro_load(m.path, m.name, &p)) break;
+		}
 		C.saved_prog = C.prog; C.prog = p;
 		C.saved_resume = C.resume_line; C.saved_done = C.work_done; C.saved_armed = C.armed;
 		memcpy(C.saved_run_start, C.run_start, sizeof C.run_start); C.saved_run_start_wcs = C.run_start_wcs;
@@ -511,6 +587,7 @@ static void effect(cmd_t c, const arg_t *a, mstate_t from, src_t src)
 	case C_HOME: {                                        /* kind 1 = one axis (the Home menu, 2026-11-02), else all */
 		int ax = a && a->kind == 1 ? a->axis : -1;         /* an axis without a switch is refused in can() */
 		if (ax < 0) C.homed = false;                      /* one axis re-homed keeps the state the machine had */
+		C.ts_ref_ok = false;                              /* the setter measurement was in the old machine frame */
 		motion_home(&C.mo, ax);
 		if (ax >= 0) ctl_toast(false, "Homing %c", AXIS_CH[ax]); else ctl_toast(false, "Homing %s", HOME_ORDERS[SET.home_order]);
 		break;
@@ -518,27 +595,33 @@ static void effect(cmd_t c, const arg_t *a, mstate_t from, src_t src)
 	case C_START:
 		if (from == M_TOOL) tc_resume();
 		else if (from == M_HOLD) { motion_hold(&C.mo, false); C.pause_msg[0] = 0; ctl_toast(false, C.hold_move ? "%s resumed" : "Resumed", C.move_name); }
-		else start_program(src);
+		else { C.probe_note[0] = 0; start_program(src); }
 		C.countdown = 0;
 		break;
 	case C_TOOL_READY:
 		snprintf(C.pause_msg, sizeof C.pause_msg, "TOOL CHANGE  ·  put in T%d", C.tc_tool);
-		ctl_toast(false, "Change to T%d - jog and touch off as needed, then Start", C.tc_tool);
+		ctl_toast(false, "Change to T%d - touch off if needed, then Start", C.tc_tool);
 		break;
 	case C_COOLANT:
-		if (!SET.out_flood) { ctl_toast(true, "No coolant output set (Settings > Spindle & outputs > M8 output)"); break; }
+		if (!SET.out_flood) { ctl_toast(true, "No M8 output set (Settings > Spindle & outputs)"); break; }
 		C.coolant ^= 1;
 		ctl_toast(false, C.coolant & 1 ? "Coolant ON" : "Coolant OFF");
 		break;
 	case C_PAUSE:
 		C.hold_move = from == M_MOVE;
-		if (from == M_RUN) { motion_hold(&C.mo, true); if (src != SRC_MACHINE) ctl_toast(false, "Feed hold - Start resumes, Reset stops"); }
+		if (from == M_RUN) { motion_hold(&C.mo, true); if (src != SRC_MACHINE) ctl_toast(false, "Feed hold - Start resumes, Stop ends the run"); }
 		else if (from == M_MOVE) {                      /* user 2026-10-23: a paused Goto 0 resumes with Start */
 			motion_hold(&C.mo, true);
 			snprintf(C.pause_msg, sizeof C.pause_msg, "%.40s on hold  ·  F1 Start continues  ·  F3 Reset stops", C.move_name);
 			ctl_toast(false, "%s on hold - Start continues, Reset stops", C.move_name);
 		}
 		else motion_stop(&C.mo, false);
+		if (C.ts.phase) {                                /* the setter stopped: in M_TOOL Start measures again */
+			motion_stop(&C.mo, false);                   /* a probe move does not hold: stop it */
+			if (C.ts.why == TS_OLD) C.tc_setter = false; /* a held program changes by hand after Start */
+			C.ts.phase = C.ts.why = 0; C.tc_confirm = false;
+			ctl_toast(false, "Tool setter stopped");
+		}
 		break;
 	case C_STOP:
 		motion_stop(&C.mo, false);
@@ -549,7 +632,7 @@ static void effect(cmd_t c, const arg_t *a, mstate_t from, src_t src)
 			/* user 2026-10-24: never back to line 1 by itself - Start continues where it stopped */
 			C.work_done = C.mo.line;
 			if (!C.macro_on && C.mo.line > 0) C.resume_line = C.mo.line;
-			ctl_toast(false, "Stopped at line %d - Start continues there; Reset twice goes back to line 1", C.work_done + 1);
+			ctl_toast(false, "Stopped at line %d - Start continues; Reset twice: line 1", C.work_done + 1);
 		} else if (from == M_LIMIT) ctl_toast(false, "Program cleared - limit still active, jog off the switch");
 		C.feeding = false; C.countdown = 0; C.pause_msg[0] = 0; C.hold_move = false;
 		all_off(); finish_sim();
@@ -587,6 +670,7 @@ static void effect(cmd_t c, const arg_t *a, mstate_t from, src_t src)
 		C.prog = np;
 		ctl_run_start_assumed();
 		memset(&np, 0, sizeof np);
+		C.load_seq++;
 		C.resume_line = -1; C.work_done = -1;
 		ctl_toast(false, "Loaded %s - %d lines%s%s", C.prog.name, C.prog.nlines, C.prog.warn[0] ? " - " : "", C.prog.warn);
 		break;
@@ -641,8 +725,9 @@ static void effect(cmd_t c, const arg_t *a, mstate_t from, src_t src)
 			ctl_toast(!C.homed, C.homed ? (SET.soft_limits ? "Homed - soft limits active" : "Homed") : "Homing failed: switch not found within travel");
 		} else if (from == M_RUN) {
 			C.work_done = C.prog.nlines - 1; all_off(); finish_sim(); tc_clear();
-			if (C.macro_on) { ctl_toast(false, "Macro %s done", C.macro_name); macro_end(); }
-			else ctl_toast(false, "Program finished");
+			if (C.macro_on) { ctl_toast(false, "%s done%s%s", C.macro_name, C.probe_note[0] ? " · " : "", C.probe_note); macro_end(); }
+			else ctl_toast(false, "Finished%s%s", C.probe_note[0] ? " · " : "", C.probe_note);
+			if (C.probe_note[0]) C.msg_ms = 12000;         /* long enough to read where it touched */
 		} else if (from == M_MOVE) { ctl_toast(false, "%s done", C.move_name[0] ? C.move_name : "Move"); C.move_name[0] = 0; }
 		break;
 	default: break;
@@ -653,20 +738,35 @@ bool act(cmd_t c, const arg_t *a, src_t src)
 {
 	static const arg_t none;
 	if (!a) a = &none;
-	if (c == C_START && C.m == M_IDLE && C.macro_on && !macro_refresh()) return false;
+	if (c == C_START && C.m == M_IDLE && C.macro_on && C.macro_path[0] && !macro_refresh()) return false;
 	const char *why = can(c, a, src);
 	if (why) { if (src != SRC_MACHINE) ctl_toast(true, "%s", why); return false; }
+	/* the tool setter measures the new tool first - unless Z was touched off by hand during the
+	 * change: then that is the new length, and the setter has no reference for it any more */
+	bool touched = false;
+	if (c == C_START && C.m == M_TOOL) {
+		int w = ctl_prog_wcs();
+		touched = fabs(WD.wcs[w].off[AX_Z] - C.tc_off[w][AX_Z]) > 1e-9;
+	}
+	bool measure = c == C_START && C.m == M_TOOL && C.tc_setter && !C.tc_measured && !touched;
 	if (c == C_START && C.m == M_TOOL && !C.tc_confirm) {   /* user: Start asks first, then goes */
 		double t[NAXES], via;
 		double v = ctl_tc_target(t, &via);
 		const double *o = WD.wcs[ctl_prog_wcs()].off;
 		C.tc_confirm = true;
-		ctl_toast(false, "Start again: straight to X%.3f Y%.3f Z%.3f at %.0f mm/min, then T%d continues",
+		if (measure) ctl_toast(false, "Start again: T%d is measured on the tool setter, then straight back to X%.3f Y%.3f at %.0f mm/min",
+			C.tc_tool, t[AX_X] - o[AX_X], t[AX_Y] - o[AX_Y], v);
+		else ctl_toast(false, "Start again: straight to X%.3f Y%.3f Z%.3f at %.0f mm/min, then T%d continues",
 			t[AX_X] - o[AX_X], t[AX_Y] - o[AX_Y], via - o[AX_Z], v, C.tc_tool);
+		return true;
+	}
+	if (measure) {                                        /* confirmed: measure, then setter_done() starts */
+		ctl_setter_start(TS_NEW);
+		ctl_toast(false, "Measuring T%d on the tool setter", C.tc_tool);
 		return true;
 	}
 	mstate_t from = C.m;
 	effect(c, a, from, src);
-	C.m = next_state(c, from);
+	C.m = c == C_PROBE && !(a && (a->path || a->text)) ? M_PROBING : next_state(c, from);   /* built-in routine (tool setter): its own state; a probe macro is armed and stays idle */
 	return true;
 }

@@ -123,8 +123,8 @@ static void est_op(est_t *e, const gc_op_t *op)
 		double vj = pv ? motion_corner_limit(pv, &s.p) : 0;
 		s.vj2 = vj * vj;
 		if (pv && motion_is_chord(pv, &s.p)) {               /* on a curve, neither chord may exceed v²/r (as motion_push) */
-			s.p.vcap = fmin(s.p.vcap, motion_curve_limit(pv, &s.p, s.p.len));
-			if (e->n) { seg_t *w = &e->w[e->n - 1]; w->p.vcap = fmin(w->p.vcap, motion_curve_limit(&w->p, &s.p, w->p.len)); for (int k = 0; k < EST_NLV; k++) { double v = vrun(&w->p, k); w->vr2[k] = v * v; } }
+			s.p.vcap = fmin(s.p.vcap, motion_curve_limit(pv, &s.p, 0.5 * (pv->len + s.p.len)));
+			if (e->n) { seg_t *w = &e->w[e->n - 1]; w->p.vcap = fmin(w->p.vcap, motion_curve_limit(&w->p, &s.p, 0.5 * (w->p.len + s.p.len))); for (int k = 0; k < EST_NLV; k++) { double v = vrun(&w->p, k); w->vr2[k] = v * v; } }
 		}
 		for (int k = 0; k < EST_NLV; k++) { double v = vrun(&s.p, k); s.vr2[k] = v * v; }
 		e->w[e->n++] = s;
@@ -254,8 +254,11 @@ static bool job_run(program_t *p, int budget_ms)
 		J.e = NULL;
 	}
 	if (J.r) {
+		/* the budget is checked after every replay tick (it was every fourth): one costs far
+		 * more with path smoothing in the replayed planner, and four in a row made every
+		 * control tick 17-20 ms on the unit while a program ran (trace 2026-12-09) */
 		while (!replay_tick(J.r))
-			if (budget_ms >= 0 && (++n & 3) == 0 && now_ms() - t0 >= (uint64_t)budget_ms) return false;
+			if (budget_ms >= 0 && now_ms() - t0 >= (uint64_t)budget_ms) return false;
 		replay_end(J.r, p);
 		J.r = NULL;
 	}
@@ -410,7 +413,7 @@ static bool prefix_run(const program_t *p, int budget_ms)
 	if (!p->loaded || PW.gen != p->gen) { PW.stage = 0; return true; }
 	uint64_t t0 = now_ms();
 	for (int k = 1;; k++) {
-		if (budget_ms >= 0 && (k & 7) == 0 && now_ms() - t0 >= (uint64_t)budget_ms) return false;
+		if (budget_ms >= 0 && (!budget_ms || (k & 7) == 0) && k > 1 && now_ms() - t0 >= (uint64_t)budget_ms) return false;   /* budget 0: one step */
 		if (PW.stage == 1) {
 			if (PW.n >= PFX_OPS) { pw_none(); return true; }
 			int ra = gc_next(&PW.ga, &pfx_a[PW.n]), rb = gc_next(&PW.gb, &pfx_b[PW.n]);

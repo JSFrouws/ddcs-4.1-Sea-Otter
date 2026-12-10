@@ -38,6 +38,14 @@ typedef struct {
 	bool pendant_held; int pendant_axis; int pendant_mult;
 	uint16_t wheel;
 	uint32_t extra_inputs_closed;   /* other INnn forced closed by tests (bit n-1) */
+	/* probe: touches a block of material (inside the box) or the wall of a bore (outside its
+	 * radius, below its top) - machine mm as the FPGA counters read (channel = axis) */
+	uint8_t probe_input; bool probe_nc, probe_force;
+	bool box_on; double box_lo[3], box_hi[3];
+	bool bore_on; double bore_x, bore_y, bore_r, bore_top;
+	/* a tool setter (normally open, closes when pressed): the tool tip (spindle Z - tool_len)
+	 * at or below setter_mm[2] within 5 mm of its X/Y. In the machine frame (2000 steps/mm) */
+	uint8_t setter_input; double setter_mm[3], tool_len;
 	bool no_watchdog;               /* tests: pretend the heartbeat is always fresh */
 	/* observed outputs */
 	uint8_t outputs; int pwm; bool beep;
@@ -51,6 +59,7 @@ typedef struct {
 	int64_t cnt[NAXES];           /* FPGA position counter (counts in DIR-bit sense, preset via 0x05) */
 	int32_t latched[NAXES];       /* counter value at the last heartbeat */
 	/* block mode */
+	uint16_t status_stuck;        /* tests: bits that stay set in the status register (a "playing" flag that never clears) */
 	bool flush_on_mode_off;       /* tests: 0x42 = 0x20+ch empties the queue (unmeasured) */
 	uint16_t axis_mode[NAXES];    /* last 0x42 written per channel */
 	uint32_t blocks, blocks_played;   /* pushed into the queue / finished playing */
@@ -70,6 +79,7 @@ void sim_step(uint32_t ms);           /* advance pulse generation */
 uint16_t sim_read(uint8_t addr);
 void sim_write(uint8_t addr, uint16_t v);
 bool sim_switch_active(int axis);
+bool sim_probe_touching(void);
 double sim_pos_mm(int axis);          /* 2000 steps/mm */
 
 #endif

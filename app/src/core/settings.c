@@ -9,7 +9,7 @@ workdata_t WD;
 
 const char *const SETTING_GROUPS[] = {
 	"Display", "Jog & touch-off", "Pendant", "API", "Axes", "Homing & limits",
-	"Spindle & outputs", "Tool change", "Macros", "G-code", "I/O & diagnostics", NULL
+	"Spindle & outputs", "Tool change", "Macros", "Probe", "G-code", "I/O & diagnostics", NULL
 };
 const char *const HOME_ORDERS[] = { "Z X Y A", "Z X Y", "Z Y X A", "X Y Z A", NULL };
 static const char *const DECS[] = { "0.0", "0.00", "0.000", NULL };
@@ -17,13 +17,14 @@ static const char *const VIEWS[] = { "2D plan", "Isometric wireframe", "G-code v
 static const char *const DIRS[] = { "Negative", "Positive", NULL };
 static const char *const TC_MODES[] = { "Pause: change by hand", "Run a tool-change macro", "Ignore M6", NULL };
 static const char *const JOB_ORDERS[] = { "One tool at a time (all parts, then change)", "One part at a time (all tools on it)", NULL };
-static const char *const TC_WHERE[] = { "Z up to safe height, stay here", "Tool-change position (homed)", NULL };
+static const char *const SETTER_MODES[] = { "Off", "Measure every tool change by hand", NULL };
+static const char *const TC_WHERE[] ={ "Z up to safe height, stay here", "Tool-change position (homed)", NULL };
 static const char *const IN_PORTS[] = { "-", "IN01", "IN02", "IN03", "IN04", "IN05", "IN06", "IN07", "IN08", "IN09",
 	"IN10", "IN11", "IN12", "IN13", "IN14", "IN15", "IN16", "IN17", "IN18", NULL };
 static const char *const OUT_PORTS[] = { "-", "OUT1", "OUT2", "OUT3", NULL };
 /* named as on the connector (the back of the unit lists XP+/XP-/XD+/XD- per axis) */
 static const char *const AXIS_OUTS[] = { "-", "X (XP/XD)", "Y (YP/YD)", "Z (ZP/ZD)", "A (AP/AD)", NULL };
-static const char *const DWELLS[] = { "Seconds (G4 P1.5 = 1.5 s)", "Milliseconds (Fanuc: G4 P1500 = 1.5 s)", NULL };
+static const char *const DWELLS[] = { "Seconds (G4 P1.5 = 1.5 s)", "Milliseconds (Fanuc: G4 P1500 = 1.5 s)", "Automatic (whole P of 100 or more = ms)", NULL };
 static const char *const TLOS[] = { "Ignore: Z is touched off per tool", "Apply the Tools table length", NULL };
 static const char *const CUTCOMPS[] = { "Refuse the program", "Ignore: path already compensated (CAM wear mode)", "Compensate: radius = Tools table diameter / 2", NULL };
 static const char *const LEVELS[] = { "low", "high", NULL };
@@ -79,6 +80,7 @@ const setting_desc_t SETTINGS[] = {
 	{ "motion.queue_ms", "Axes", "Motion kept queued in the FPGA", "ms", ST_INT, O(queue_ms), 20, 200, 0, 0, 1, 0 },
 	{ "planner.lookahead", "Axes", "Planner lookahead (segments)", "", ST_INT, O(lookahead), 4, 400, 0, 0, 1, 0 },
 	{ "planner.junction_dev", "Axes", "Corner tolerance", "mm", ST_DBL, O(junction_dev), 0, 1, 3, 0, 1, 0 },
+	{ "planner.path_tol", "Axes", "Path tolerance (smoothing)", "mm", ST_DBL, O(path_tol), 0, 0.5, 3, 0, 1, 0 },
 	{ "gcode.default_feed", "Jog & touch-off", "Feed when a program sets none", "mm/min", ST_DBL, O(default_feed), 1, 20000, 0, 0, 1, 0 },
 	{ "pendant.on", "Pendant", "MPG pendant fitted (optional)", "", ST_BOOL, O(pendant), 0, 1, 0, 0, 0, 0 },
 	{ "pendant.quick_ms", "Pendant", "Quick press = Enter, shorter than", "ms", ST_INT, O(quick_ms), 100, 1500, 0, 0, 0, 0 },
@@ -123,10 +125,28 @@ const setting_desc_t SETTINGS[] = {
 	{ "macro.tc_x", "Tool change", "Tool change X (machine)", "mm", ST_DBL, O(tc[0]), -9999, 9999, DEC_POS, 0, 1, 0 },
 	{ "macro.tc_y", "Tool change", "Tool change Y (machine)", "mm", ST_DBL, O(tc[1]), -9999, 9999, DEC_POS, 0, 1, 0 },
 	{ "macro.tc_z", "Tool change", "Tool change Z (machine)", "mm", ST_DBL, O(tc[2]), -9999, 9999, DEC_POS, 0, 1, 0 },
-	{ "gcode.dwell_p", "G-code", "G4 P / drilling cycle P in", "", ST_ENUM, O(gc_dwell_ms), 0, 1, 0, DWELLS, 1, 0 },
+	{ "probe.port", "Probe", "Probe input", "", ST_PORT, O(probe_port), 0, 18, 0, IN_PORTS, 1, 0 },
+	{ "probe.level_high", "Probe", "Probe active when open (NC probe)", "", ST_BOOL, O(probe_level_high), 0, 1, 0, 0, 1, 0 },
+	{ "probe.feed", "Probe", "Search feed", "mm/min", ST_DBL, O(probe_feed), 1, 2000, 0, 0, 1, 0 },
+	{ "probe.slow_feed", "Probe", "Second touch feed (0 = one touch)", "mm/min", ST_DBL, O(probe_slow), 0, 500, 0, 0, 1, 0 },
+	{ "probe.travel", "Probe", "Furthest search distance", "mm", ST_DBL, O(probe_travel), 0.1, 500, DEC_POS, 0, 1, 0 },
+	{ "probe.retract", "Probe", "Back-off after a touch", "mm", ST_DBL, O(probe_retract), 0.1, 50, DEC_POS, 0, 1, 0 },
+	{ "probe.plate", "Probe", "Touch plate thickness", "mm", ST_DBL, O(probe_plate), 0, 200, DEC_POS, 0, 1, 0 },
+	{ "probe.tip_dia", "Probe", "Probe tip / tool diameter", "mm", ST_DBL, O(probe_tip), 0, 50, DEC_TOOL, 0, 1, 0 },
+	{ "probe.clearance", "Probe", "Edge and corner macros: out beside the edge", "mm", ST_DBL, O(probe_clear), 1, 100, DEC_POS, 0, 1, 0 },
+	{ "probe.depth", "Probe", "Edge and corner macros: down below the top", "mm", ST_DBL, O(probe_depth), 0.5, 100, DEC_POS, 0, 1, 0 },
+	{ "probe.dir_radius", "Probe", "Directional probe: radius last entered", "mm", ST_DBL, O(probe_dir_r), 0, 50, DEC_TOOL, 0, 1, 0 },
+	{ "gcode.dwell_p", "G-code", "G4 P / drilling cycle P in", "", ST_ENUM, O(gc_dwell_ms), 0, 2, 0, DWELLS, 1, 0 },
 	{ "gcode.tool_length", "G-code", "G43 / G44 tool length", "", ST_ENUM, O(gc_tlo), 0, 1, 0, TLOS, 1, 0 },
 	{ "gcode.cutter_comp", "G-code", "G41 / G42 cutter compensation", "", ST_ENUM, O(gc_cutcomp), 0, 2, 0, CUTCOMPS, 1, 0 },
 	{ "gcode.block_delete", "G-code", "Block delete: skip lines that start with /", "", ST_BOOL, O(gc_block_delete), 0, 1, 0, 0, 1, 0 },
+	{ "setter.mode", "Tool change", "Tool setter (length sensor)", "", ST_ENUM, O(setter), 0, 1, 0, SETTER_MODES, 1, 0 },
+	{ "setter.x", "Tool change", "Tool setter X (machine)", "mm", ST_DBL, O(setter_pos[0]), -9999, 9999, DEC_POS, 0, 1, 0 },
+	{ "setter.y", "Tool change", "Tool setter Y (machine)", "mm", ST_DBL, O(setter_pos[1]), -9999, 9999, DEC_POS, 0, 1, 0 },
+	{ "setter.z", "Tool change", "Tool setter: start probing at Z (machine)", "mm", ST_DBL, O(setter_pos[2]), -9999, 9999, DEC_POS, 0, 1, 0 },
+	{ "setter.travel", "Tool change", "Tool setter: probe down at most", "mm", ST_DBL, O(setter_travel), 1, 500, 1, 0, 1, 0 },
+	{ "setter.seek", "Tool change", "Tool setter: seek speed", "mm/min", ST_DBL, O(setter_seek), 10, 1200, 0, 0, 1, 0 },
+	{ "setter.latch", "Tool change", "Tool setter: measuring speed (back-off)", "mm/min", ST_DBL, O(setter_latch), 1, 300, 0, 0, 1, 0 },
 	{ "macro.warm_rpm", "Macros", "Warm-up spindle speed", "rpm", ST_DBL, O(warm_rpm), 0, 60000, 0, 0, 1, 0 },
 	{ "macro.warm_s", "Macros", "Warm-up time", "s", ST_DBL, O(warm_s), 1, 3600, 0, 0, 1, 0 },
 };
@@ -162,6 +182,7 @@ void settings_defaults(settings_t *s)
 	s->out_enable = 0; s->enable_level = 0;                  /* user 2026-10-31: unused until chosen */
 	s->safe_z = 5; s->jog_speed = 20; s->default_feed = 1000;
 	s->lookahead = 64; s->junction_dev = 0.02;
+	s->path_tol = 0.04;                                      /* owner 2026-11-28: smooth CAM polylines within 0.04 mm */
 	s->park[0] = 380; s->park[1] = 180; s->park[2] = -5;      /* back corner, Z up (inside the soft limits) */
 	s->tc[0] = 200; s->tc[1] = 20; s->tc[2] = -5;            /* front middle, Z up */
 	s->warm_rpm = 8000; s->warm_s = 120;
@@ -169,7 +190,18 @@ void settings_defaults(settings_t *s)
 	 * G41/G42 + D on a path that is already offset, and compensating by the full table radius
 	 * would then cut a tool radius wrong without a warning */
 	s->gc_cutcomp = 0;
+	s->gc_dwell_ms = 2;                                      /* issue #3: a stock / Fanuc G04 P1000 must not become 1000 s */
+	/* probe: no input until one is chosen; a slow, short, two-touch search (the input is read
+	 * every 10 ms and the FPGA has ~30 ms queued, so the feed sets accuracy and overtravel) */
+	s->probe_port = 0; s->probe_level_high = false;
+	s->probe_feed = 100; s->probe_slow = 25; s->probe_travel = 25; s->probe_retract = 2;
+	s->probe_plate = 0; s->probe_tip = 0; s->probe_clear = 10; s->probe_depth = 5;
 	s->tc_mode = 0; s->tc_where = 0; s->tc_return_pct = 50;   /* user 2026-10-22: by hand, back at half rapid */
+	/* user 2026-11-07: no tool setter on this machine - off, and no probe input; when one is
+	 * fitted: a normally-open sensor (vendor #182 "Low"), probing from the top of Z */
+	s->probe_port = 0; s->probe_level_high = false;
+	s->setter = 0; s->setter_pos[0] = 10; s->setter_pos[1] = 10; s->setter_pos[2] = -5;
+	s->setter_travel = 80; s->setter_seek = 200; s->setter_latch = 20;
 	s->graceful_stop = true;   /* user 2026-10-18: brake at max deceleration, never lose steps */
 	s->queue_ms = 50;   /* 2026-11-01: the FPGA's block queue, decoded and driven (docs/block-mode.md) */
 	s->pos_dec = 3; s->tool_dec = 2; s->view_iso = 0; s->edge_dia = 0;

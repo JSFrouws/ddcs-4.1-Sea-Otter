@@ -50,7 +50,7 @@ static void rescale(motion_t *m)
 	for (int a = 0; a < NAXES; a++) m->pos[a] = (double)m->steps[a] / m->spm[a];
 	memcpy(m->plan_end, m->pos, sizeof m->plan_end);
 	memcpy(m->emit_pos, m->pos, sizeof m->emit_pos);
-	m->home.on = false;
+	m->home.on = false; m->probe.on = false;
 }
 
 void motion_queued_end(const motion_t *m, double out[NAXES])
@@ -139,11 +139,14 @@ double motion_corner_limit(const struct plan *A, const struct plan *B)
  * but only between CHORDS (motion_is_chord: a gentle turn). Capping the segment at a real
  * corner throttled a 44 mm rapid to 3.6 mm/s because it followed a 0.4 mm Z move at 90
  * degrees (measured on the machine, 2026-11-03); a corner is the junction rules' business.
- * The radius is taken from the length that matters: the mean of both at a junction, and
- * each segment's OWN length for its cap. With the shorter of the two, a 0.006 mm stub
- * before a 306 mm rapid at a gentle angle capped the whole rapid to 1.1 mm/s (TryCut on a
- * propeller job, measured on the machine the same day). Chords of one curve have equal
- * lengths, so the circle case is the same either way. */
+ * The radius is taken over the length that forms the bend: the MEAN of both chord lengths,
+ * at the junction and for both caps. Not the shorter one: a 0.006 mm stub before a 306 mm
+ * rapid at a gentle angle capped the whole rapid to 1.1 mm/s (TryCut on a propeller job,
+ * measured on the machine 2026-11-03). Not each segment's own length either (the rule from
+ * then until 2026-11-28): CAM contours are long chords with 0.02 mm stubs in between, and a
+ * stub at a 7 degree turn read as a 0.14 mm radius - the planner braked from 800 to about
+ * 220 mm/min at every stub, twice a second (docs/path-smoothing.md). Chords of one curve
+ * have equal lengths, so the circle case is the same either way. */
 #define CHORD_MAX_TURN 0.6                   /* rad: 0.64 is the turn between chords of an r = 0.1 mm arc */
 static double turn_angle(const struct plan *A, const struct plan *B)
 {
@@ -176,26 +179,202 @@ static double ov_of(const motion_t *m, const struct plan *p)
 /* speed with the override applied, never above what the axes / FPGA can sustain */
 static double vrun(const motion_t *m, const struct plan *p) { return fmin(p->vnom * ov_of(m, p), p->vcap); }
 
+/* the corner limit at the start of b and, on a curve, the v²/r cap of both chords */
+static void link_pair(struct plan *a, struct plan *b, bool cap_a)
+{
+	b->vj = a && a->line ? motion_corner_limit(a, b) : 0;
+	if (a && a->line && motion_is_chord(a, b)) {     /* on a curve, neither chord may exceed v²/r */
+		double v = motion_curve_limit(a, b, 0.5 * (a->len + b->len));
+		b->vcap = fmin(b->vcap, v);
+		if (cap_a) a->vcap = fmin(a->vcap, v);
+	}
+}
+
+/* ---- path smoothing (owner 2026-11-28, docs/path-smoothing.md) ---------------------------
+ * CAM finishing passes are G1 polylines that zig-zag by a few hundredths of a mm around the
+ * real surface, with 0.02 mm stubs in between. Every vertex is a small corner and every
+ * stub looks like a tight curve, so the feed cannot hold. With a path tolerance tol (setting
+ * planner.path_tol, or G64 P in the program) the planner may leave each programmed point by
+ * up to tol, in two steps, both inside the queue and before a segment executes:
+ *   1. merge: the newest segment absorbs the next point when every point it covers stays
+ *      within tol/4 of the longer chord (a streaming Douglas-Peucker);
+ *   2. smooth: the queued vertices are moved, each within 3/4 tol of its programmed point,
+ *      to minimise the bending energy  sum h_j |k_j|^2  - the discrete form of the integral
+ *      of curvature squared - where k_j is the change of direction at vertex j divided by
+ *      the mean h_j of its two chord lengths. Each step solves one vertex exactly (the energy
+ *      is quadratic in it with the chord lengths held) and clamps it into its disc:
+ *      projected Gauss-Seidel over the newest SM_WIN vertices on every push.
+ * So every programmed point stays within tol/4 + 3/4 tol = tol of the path driven. Real
+ * corners (a turn above CHORD_MAX_TURN between the programmed points) are pinned and stay
+ * sharp: the corner rules take them. Arc chords, rapids, A-axis moves, feed changes and
+ * anything that is not a G1 end a run. Merged segments keep the FIRST source line, so a
+ * resume from the shown line never skips material. Entries 0 and 1 of the queue are never
+ * touched: the executing segment may already be braking for them. */
+#define SM_GUARD 2
+#define SM_WIN 16
+#define SM_SWEEPS 3
+#define MG_LEN 10.0                          /* mm: longest merged segment */
+
+static double op_tol(const gc_op_t *o) { return o->probe ? 0 : o->tol < 0 ? SET.path_tol : o->tol; }   /* a probing move is never merged or moved */
+
+/* a G1 that may be smoothed: feed line, not an arc chord, no A move, tolerance on */
+static bool smoothable(const motion_t *m, int i)
+{
+	if (i < 0 || i >= m->qn) return false;
+	const gc_op_t *o = &m->q[QI(m, i)];
+	const struct plan *p = &m->pl[QI(m, i)];
+	return o->kind == OP_LINE && p->line && !o->rapid && !o->arc && fabs(p->u[3]) < 1e-9 && op_tol(o) > 0;
+}
+
+static double dseg(const double *x, const double *a, const double *b)
+{
+	double ab[NAXES], ax[NAXES], l2 = 0, t = 0, d2 = 0;
+	for (int k = 0; k < NAXES; k++) { ab[k] = b[k] - a[k]; ax[k] = x[k] - a[k]; l2 += ab[k] * ab[k]; t += ab[k] * ax[k]; }
+	t = l2 > 0 ? CLAMP(t / l2, 0.0, 1.0) : 0;
+	for (int k = 0; k < NAXES; k++) { double d = ax[k] - t * ab[k]; d2 += d * d; }
+	return sqrt(d2);
+}
+
+static double turn3(const double *a, const double *b, const double *c)
+{
+	double d1 = 0, d2 = 0, dot = 0;
+	for (int k = 0; k < NAXES; k++) { double u = b[k] - a[k], v = c[k] - b[k]; d1 += u * u; d2 += v * v; dot += u * v; }
+	if (d1 < 1e-18 || d2 < 1e-18) return M_PI;
+	return acos(CLAMP(dot / sqrt(d1 * d2), -1.0, 1.0));
+}
+
+/* vertex j (end of entry j) lies inside a smooth run: entries j and j+1 smoothable, the
+ * entry before them a line (it fixes where entry j starts), and not a real corner */
+static bool curvy(const motion_t *m, int j)
+{
+	if (j < 1 || j + 1 >= m->qn || !smoothable(m, j) || !smoothable(m, j + 1)) return false;
+	if (m->q[QI(m, j - 1)].kind != OP_LINE) return false;
+	return turn3(m->anchor[QI(m, j - 1)], m->anchor[QI(m, j)], m->anchor[QI(m, j + 1)]) < CHORD_MAX_TURN;
+}
+
+/* entries lo..hi changed shape: rebuild them and one neighbour on each side (whose curve
+ * cap came from the old shape) from the end points, then the corner limits and curve caps
+ * of every pair that touches the rebuilt ones; replan from there */
+static void refresh(motion_t *m, int lo, int hi)
+{
+	lo -= 1; hi += 1;
+	if (lo < 1) lo = 1;
+	if (hi > m->qn - 1) hi = m->qn - 1;
+	for (int i = lo; i <= hi; i++) {
+		struct plan *p = &m->pl[QI(m, i)];
+		if (!p->line) continue;
+		double old = p->len;
+		struct plan n = { 0 };
+		if (!motion_plan_setup(&n, &m->q[QI(m, i)], m->q[QI(m, i - 1)].end)) continue;   /* never: relax refuses that */
+		*p = n;
+		m->qdist += p->len - old;
+	}
+	/* pairs (i-1, i) for i = lo .. hi+1: every rebuilt entry gets both its caps back (the
+	 * entries outside get the same caps again: their pair did not change) */
+	for (int i = lo; i <= hi + 1 && i < m->qn; i++) {
+		struct plan *a = &m->pl[QI(m, i - 1)], *b = &m->pl[QI(m, i)];
+		if (b->line) link_pair(a, b, true);
+	}
+	int from = lo - 1 < 0 ? 0 : lo - 1;
+	if (m->replan_from < 0 || from < m->replan_from) m->replan_from = from;
+}
+
+/* one exact Gauss-Seidel step for vertex k on the bending energy, clamped into its disc */
+static void relax(motion_t *m, int k, double tv)
+{
+	double num[NAXES] = { 0 }, den = 0;
+	double *X = m->q[QI(m, k)].end;
+	for (int j = k - 1; j <= k + 1; j++) {
+		if (!curvy(m, j)) continue;
+		const double *P0 = m->q[QI(m, j - 1)].end, *P1 = m->q[QI(m, j)].end, *P2 = m->q[QI(m, j + 1)].end;
+		double l1 = 0, l2 = 0;
+		for (int a = 0; a < NAXES; a++) { l1 += (P1[a] - P0[a]) * (P1[a] - P0[a]); l2 += (P2[a] - P1[a]) * (P2[a] - P1[a]); }
+		l1 = sqrt(l1); l2 = sqrt(l2);
+		if (l1 < 1e-6 || l2 < 1e-6) continue;
+		double h = 0.5 * (l1 + l2);
+		double c0 = 1 / (l1 * h), c1 = -(1 / l1 + 1 / l2) / h, c2 = 1 / (l2 * h);   /* k_j = c0 P0 + c1 P1 + c2 P2 */
+		double c = j == k ? c1 : j == k - 1 ? c2 : c0;                                /* X_k's own coefficient */
+		for (int a = 0; a < NAXES; a++) {
+			double kap = c0 * P0[a] + c1 * P1[a] + c2 * P2[a];
+			num[a] += h * c * (kap - c * X[a]);
+		}
+		den += h * c * c;
+	}
+	if (den <= 0) return;
+	const double *A = m->anchor[QI(m, k)];
+	double d[NAXES], dl = 0, nx[NAXES];
+	for (int a = 0; a < NAXES; a++) { d[a] = -num[a] / den - A[a]; dl += d[a] * d[a]; }
+	dl = sqrt(dl);
+	double s = dl > tv ? tv / dl : 1;
+	for (int a = 0; a < NAXES; a++) nx[a] = A[a] + d[a] * s;
+	/* never collapse a chord (a stub that could not merge) */
+	const double *Pp = m->q[QI(m, k - 1)].end, *Pn = m->q[QI(m, k + 1)].end;
+	double la = 0, lb = 0, mv = 0;
+	for (int a = 0; a < NAXES; a++) {
+		la += (nx[a] - Pp[a]) * (nx[a] - Pp[a]); lb += (Pn[a] - nx[a]) * (Pn[a] - nx[a]);
+		mv += (nx[a] - X[a]) * (nx[a] - X[a]);
+	}
+	if (la < 1e-8 || lb < 1e-8) return;
+	if (mv > 1e-18) { memcpy(X, nx, sizeof nx); m->smoothed++; }
+}
+
+static void smooth(motion_t *m)
+{
+	int hi = m->qn - 2, lo = hi - SM_WIN + 1;            /* the tail's end waits for the next point */
+	if (lo < SM_GUARD) lo = SM_GUARD;
+	if (hi < lo) return;
+	uint32_t before = m->smoothed;
+	for (int it = 0; it < SM_SWEEPS; it++)
+		for (int k = lo; k <= hi; k++)
+			if (curvy(m, k)) relax(m, k, 0.75 * op_tol(&m->q[QI(m, k)]));
+	if (m->smoothed != before) refresh(m, lo, hi + 1);
+}
+
+/* merge: let the tail segment end at op's point instead of queueing a new one */
+static bool try_merge(motion_t *m, const gc_op_t *op)
+{
+	int t = m->qn - 1;
+	if (t < SM_GUARD || m->mg_n >= MG_MAX || op->kind != OP_LINE || op->rapid || op->arc || !smoothable(m, t)) return false;
+	const gc_op_t *q = &m->q[QI(m, t)];
+	double tol = op_tol(op);
+	if (tol <= 0 || q->tol != op->tol || q->feed != op->feed || q->end[3] != op->end[3]) return false;
+	if (m->q[QI(m, t - 1)].kind != OP_LINE) return false;
+	const double *S = m->anchor[QI(m, t - 1)];
+	double l2 = 0;
+	for (int a = 0; a < NAXES; a++) l2 += (op->end[a] - S[a]) * (op->end[a] - S[a]);
+	if (l2 > MG_LEN * MG_LEN || l2 < 1e-12) return false;
+	double tm = 0.25 * tol;
+	if (dseg(m->anchor[QI(m, t)], S, op->end) > tm) return false;
+	for (int i = 0; i < m->mg_n; i++) if (dseg(m->mg[i], S, op->end) > tm) return false;
+	memcpy(m->mg[m->mg_n++], m->anchor[QI(m, t)], sizeof m->mg[0]);
+	memcpy(m->q[QI(m, t)].end, op->end, sizeof op->end);
+	memcpy(m->anchor[QI(m, t)], op->end, sizeof op->end);
+	memcpy(m->plan_end, op->end, sizeof m->plan_end);
+	m->merged++;
+	refresh(m, t, t);
+	return true;
+}
+
 bool motion_push(motion_t *m, const gc_op_t *op)
 {
 	if (m->qn >= MQ_LEN) return false;
 	if (!m->qn && !(m->active && m->op.kind == OP_LINE)) memcpy(m->plan_end, m->pos, sizeof m->plan_end);
+	if (try_merge(m, op)) return true;
 	struct plan p = { 0 };
 	if (op->kind == OP_LINE) {
 		if (!motion_plan_setup(&p, op, m->plan_end)) return true;          /* zero length: nothing to do */
-		const struct plan *prev = m->qn ? &m->pl[QI(m, m->qn - 1)] : (m->active && m->op.kind == OP_LINE ? &m->cur : NULL);
-		p.vj = prev && prev->line ? motion_corner_limit(prev, &p) : 0;
-		if (prev && prev->line && motion_is_chord(prev, &p)) {     /* on a curve, neither chord may exceed v²/r */
-			p.vcap = fmin(p.vcap, motion_curve_limit(prev, &p, p.len));
-			if (m->qn) { struct plan *q = &m->pl[QI(m, m->qn - 1)]; q->vcap = fmin(q->vcap, motion_curve_limit(q, &p, q->len)); }   /* replanned from i-1 below */
-		}
+		struct plan *prev = m->qn ? &m->pl[QI(m, m->qn - 1)] : (m->active && m->op.kind == OP_LINE ? &m->cur : NULL);
+		link_pair(prev, &p, m->qn > 0);                    /* the previous entry is replanned from i-1 below */
 		memcpy(m->plan_end, op->end, sizeof m->plan_end);
 		m->qdist += p.len;
 	}
 	int i = m->qn++;
 	m->q[QI(m, i)] = *op;
 	m->pl[QI(m, i)] = p;
+	memcpy(m->anchor[QI(m, i)], op->end, sizeof op->end);
+	m->mg_n = 0;
 	if (m->replan_from < 0 || i - 1 < m->replan_from) m->replan_from = i > 0 ? i - 1 : 0;
+	if (op->kind == OP_LINE && smoothable(m, i)) smooth(m);
 	return true;
 }
 
@@ -257,8 +436,8 @@ static void replan(motion_t *m)
 
 bool motion_idle(const motion_t *m)
 {
-	if (m->active || m->qn || motion_jogging(m) || m->home.on || m->hw_busy || m->q_est) return false;
-	for (int a = 0; a < NAXES; a++) if (fabs(m->nudge[a]) > 1e-9 || fabs(m->jv[a]) > 1e-12) return false;
+	if (m->active || m->qn || motion_jogging(m) || m->home.on || m->probe.on || m->hw_busy || m->q_est) return false;
+	for (int a = 0; a < NAXES; a++) if (fabs(m->nudge[a]) > 1e-9 || fabs(m->kstep[a]) > 1e-9 || fabs(m->jv[a]) > 1e-12) return false;
 	return true;
 }
 
@@ -270,6 +449,13 @@ void motion_move_to(motion_t *m, const double t[NAXES], double feed, bool rapid)
 }
 
 void motion_hold(motion_t *m, bool on) { m->hold = on; }
+
+/* a probing move running, or next in the queue */
+bool motion_probing(const motion_t *m)
+{
+	if (m->active && m->op.kind == OP_LINE && m->op.probe) return true;
+	return m->qn && m->q[(m->qh + m->qn - 1) % MQ_LEN].probe;
+}
 
 static void flush_queue(motion_t *m) { m->qn = 0; m->qdist = 0; m->replan_from = -1; }
 
@@ -283,15 +469,17 @@ static void begin_brake(motion_t *m)
 		v = fmax(v, fabs(m->jv[a]));
 		A = fmin(A, SET.ax[a].accel); J = fmin(J, SET.ax[a].jerk);
 	}
-	if (!m->stopping) m->stop_left = v / A + A / J + 0.2;
+	if (SET.jog_jerk > 0) J = fmin(J, SET.jog_jerk);          /* a jog brakes on the jog jerk (follow) */
+	/* the acceleration may first have to ramp down from +A: two jerk ramps */
+	if (!m->stopping) m->stop_left = v / A + 2 * A / J + 0.3;
 	m->stopping = true;
 }
 
 void motion_stop(motion_t *m, bool immediate)
 {
 	bool brake = !immediate && !m->dry && SET.graceful_stop;   /* a jog / wheel move brakes on its ramp */
-	memset(m->jog, 0, sizeof m->jog); m->home.on = false;
-	memset(m->nudge, 0, sizeof m->nudge); memset(m->nudge_in, 0, sizeof m->nudge_in); memset(m->wheel_v, 0, sizeof m->wheel_v);
+	memset(m->jog, 0, sizeof m->jog); m->home.on = false; m->probe.on = false;
+	memset(m->nudge, 0, sizeof m->nudge); memset(m->nudge_in, 0, sizeof m->nudge_in); memset(m->wheel_v, 0, sizeof m->wheel_v); memset(m->kstep, 0, sizeof m->kstep);
 	if (!immediate && !m->dry && SET.graceful_stop && m->active && m->op.kind == OP_LINE && m->v > 1e-6) {
 		/* Controlled stop (user requirement 2026-10-18): brake along the programmed path at the
 		 * axes' max deceleration so no step is lost (a lost step means re-homing and re-zeroing
@@ -324,6 +512,39 @@ void motion_stop(motion_t *m, bool immediate)
 	if (brake && coasting) begin_brake(m);                      /* run_simple clears it at rest */
 	else { memset(m->jv, 0, sizeof m->jv); memset(m->ja, 0, sizeof m->ja); }
 	memcpy(m->plan_end, m->pos, sizeof m->plan_end);
+}
+
+/* The probe touched (test manager, local-58 2026-11-07: after a touch the app stayed "moving"
+ * for good and Start was refused). Whatever motion.graceful_stop says, a probing move brakes on
+ * its path and the FPGA queue is NOT flushed: only 30 ms is queued while probing, so it plays
+ * out (that overtravel is what the probe allows for), and the unmeasured block-mode flush
+ * (mode off/on) is never used mid-block. */
+void motion_brake(motion_t *m)
+{
+	memset(m->jog, 0, sizeof m->jog);
+	memset(m->nudge, 0, sizeof m->nudge); memset(m->nudge_in, 0, sizeof m->nudge_in); memset(m->kstep, 0, sizeof m->kstep);
+	if (!m->dry && m->active && m->op.kind == OP_LINE && m->v > 1e-6) { begin_brake(m); m->hold = false; return; }
+	flush_queue(m);
+	if (!m->dry) for (int a = 0; a < NAXES; a++) m->pos[a] = (double)m->steps[a] / SET.ax[a].steps_per_mm;   /* what was sent plays */
+	m->active = false; m->v = 0; m->a = 0; m->stopping = false; m->hold = false;
+	memcpy(m->plan_end, m->pos, sizeof m->plan_end);
+}
+
+/* In block mode the status says "playing" only while a block plays - 10 ms each. With the queue
+ * empty that can last one block, not 500 ms: a flag still set then is stale (seen after a probe
+ * stop on the unit: "moving" stayed true for good, Start refused). It is ignored and counted. */
+void motion_read_busy(motion_t *m)
+{
+	m->hw_busy = m->dry ? 0 : fpga_moving(m->f);
+	if (m->dry) return;
+	m->q_est = fpga_block_queue(m->f);
+	m->stale_bits &= m->hw_busy;                         /* a stale flag that cleared is forgotten */
+	if (m->q_est > 0) { m->busy_ticks = 0; return; }
+	m->hw_busy &= (uint8_t)~m->stale_bits;               /* known stale: no 500 ms wait again */
+	if (!m->hw_busy) { m->busy_ticks = 0; return; }
+	if (++m->busy_ticks < 50) return;
+	m->stale_bits |= m->hw_busy; m->busy_stale++; m->busy_ticks = 0;
+	m->hw_busy = 0;
 }
 
 void motion_nudge(motion_t *m, int a, double mm) { m->nudge[a] += mm; m->nudge_in[a] += mm; if (mm) m->last_dir[a] = mm > 0 ? 1 : -1; }
@@ -402,7 +623,16 @@ static void run_lines(motion_t *m, double dt)
 	m->applied_pct = -1;
 	double budget = dt;
 	while (budget > 1e-9) {
-		if (!m->active && (m->hold || m->ev != MEV_NONE || !next_op(m))) break;
+		if (!m->active) {
+			/* A feed hold brakes on into the next segment (owner, on the machine 2026-12-09: a
+			 * pause on a contour of short segments stopped dead from 800 mm/min - the trace
+			 * showed the command frozen within one block, several times the axis limit). The
+			 * hold used to end the motion at the end of the segment it was in, whatever the
+			 * speed was there. Only a line may be taken: before anything else the plan is at
+			 * rest already, and that op must wait for the Start. */
+			bool on = m->hold && m->v > 1e-4 && m->qn && m->q[m->qh].kind == OP_LINE && m->pl[m->qh].line;
+			if ((m->hold && !on) || m->ev != MEV_NONE || !next_op(m)) break;
+		}
 		if (m->op.kind == OP_DWELL) {
 			if (m->hold) break;
 			m->dwell_left -= budget; budget = 0;
@@ -469,10 +699,14 @@ static void run_lines(motion_t *m, double dt)
 		if (!c->rapid && c->vnom > 0) m->applied_pct = m->v / c->vnom * 100;
 		double ds = m->v * budget;
 		if (ds >= rem) {
-			budget -= rem / m->v;
+			double used = rem / m->v;
+			budget -= used;
 			m->s = c->len;
 			memcpy(m->pos, m->op.end, sizeof m->pos);
 			m->active = false;
+			/* a hold braking across the end of the segment: only the time spent here has braked;
+			 * the rest of the block brakes in the next segment (it braked twice: 1.6-1.8 x A) */
+			if (halt && m->a < 0) m->v = fmin(v0, v0 + m->a * used);
 			if (m->v > vexit) m->v = vexit;             /* within the corner jump by construction */
 			if (m->v < 1e-9) m->a = 0;                   /* at rest: nothing left to ramp */
 		} else {
@@ -487,9 +721,47 @@ static void run_lines(motion_t *m, double dt)
  * is positioning, not milling, so no compensation for the diagonal (user 2026-11-02). */
 void motion_jog_cont(motion_t *m, int a, int dir)
 {
-	if (a < 0) { memset(m->jog, 0, sizeof m->jog); return; }
-	m->jog[a] = dir;
+	if (a < 0) { memset(m->jog, 0, sizeof m->jog); memset(m->jramp, 0, sizeof m->jramp); return; }
+	m->jog[a] = dir; m->jramp[a] = false; m->kh_v[a] = 0;
 	if (dir) m->last_dir[a] = dir;
+}
+
+/* A key's step is paced so that it would begin to brake only after the key can be told held:
+ * JOG_HOLD_S after the press as the operator's finger knows it, plus what the motion runs
+ * ahead of the machine (the queue) and a margin. From rest a step of d at d / this time
+ * reaches its braking point exactly this long after the press (the time lost accelerating is
+ * the time gained by braking later). */
+double motion_jog_step_time(void) { return JOG_HOLD_S + SET.queue_ms / 1000.0 + 0.03; }
+
+/* A jog key pressed (owner 2026-11-08): its step is added to what is still to go, so ten quick
+ * presses of 0.5 mm make 5 mm, none lost while the axis moves; the other way drops the rest
+ * (the axis brakes and turns). A key released within its step makes exactly the step. A key
+ * still held where the step would begin to brake does not brake (owner 2026-12-09: the stop
+ * between the step and the ramp made no sense): it goes on at the step's speed and ramps up
+ * from there at JOG_RAMP_A, see run_simple(). Releasing it (motion_jog_cont(a, 0)) brakes. */
+void motion_jog_key(motion_t *m, int a, int dir, double step)
+{
+	if (a < 0 || a >= NAXES || !dir || m->stopping) return;
+	bool fresh = m->kstep[a] * dir <= 0;                  /* nothing of this direction still to go */
+	if (m->kstep[a] * dir < 0) m->kstep[a] = 0;
+	m->kstep[a] += dir * step;
+	/* the step's speed: what is to go, in the step time - never fast, and quick presses that
+	 * add up go faster, never slower, than the one before */
+	double cap = fabs(m->kstep[a]) / motion_jog_step_time();
+	m->kcap[a] = fresh ? cap : fmax(m->kcap[a], cap);
+	m->kh_v[a] = 0;
+	m->jog[a] = dir; m->jramp[a] = true; m->held[a] = step > 0 ? 0 : JOG_HOLD_S;   /* no step (continuous): the ramp at once */
+	m->last_dir[a] = dir;
+}
+
+/* the held key's speed: nothing until JOG_HOLD_S (a click), 1 mm/s up to 1 s, 10 mm/s at 2 s,
+ * then on at the same 9 mm/s² (capped by the jog speed) - slow enough to stop within 0.5 mm
+ * early on, fast enough for a long way */
+double motion_jog_ramp(double t)
+{
+	if (t < JOG_HOLD_S) return 0;
+	if (t < 1) return 1;
+	return 1 + JOG_RAMP_A * (t - 1);
 }
 
 bool motion_jogging(const motion_t *m)
@@ -582,6 +854,13 @@ static void run_simple(motion_t *m, double dt)
 	 * soft/bench limit the speed is capped by the stopping distance, so the axis comes to
 	 * rest exactly on the limit. */
 	bool any = false;
+	/* braking to a stop (Reset, a limit, a probe touch): no jog key or wheel click may drive it
+	 * on - the wheel kept adding distance while the owner turned it, the stop never ended and
+	 * timed out into a cut-dead stop (local-78, B1). What comes in meanwhile is dropped. */
+	if (m->stopping) {
+		memset(m->jog, 0, sizeof m->jog);
+		memset(m->nudge, 0, sizeof m->nudge); memset(m->nudge_in, 0, sizeof m->nudge_in); memset(m->kstep, 0, sizeof m->kstep);
+	}
 	for (int a = 0; a < NAXES; a++) {
 		double vcap = fmin(SET.ax[a].max_speed, SUSTAIN_SPS / SET.ax[a].steps_per_mm);
 		int s = 0; double dist = 0;
@@ -590,9 +869,36 @@ static void run_simple(motion_t *m, double dt)
 		 * detents, a hand that catches), and it decays to 0 within a few slices of the last click */
 		m->wheel_v[a] += (m->nudge_in[a] / dt - m->wheel_v[a]) * fmin(1.0, dt / 0.08);
 		m->nudge_in[a] = 0;
-		if (jog) {
+		/* jog keys: the steps pressed go first, at the jog speed, landing exactly; a key held
+		 * on past JOG_HOLD_S then continues from there at the slow ramp (owner 2026-11-08) */
+		bool click = fabs(m->kstep[a]) > 1e-9, ramp = jog && m->jramp[a];
+		/* The key is still held where its step would begin to brake: no braking - the step ends
+		 * here, the axis keeps the speed it has and the slow ramp goes on from it. Decided on the
+		 * real time since the press (held), so a tap released within JOG_HOLD_S always lands on
+		 * its step; a key let go later brakes like any jog. */
+		if (click && ramp && m->held[a] >= JOG_HOLD_S && m->jv[a] * m->jog[a] > 1e-9 && m->kstep[a] * m->jog[a] > 0) {
+			double A = SET.ax[a].accel, J = SET.jog_jerk, v = fabs(m->jv[a]);
+			double left = fabs(m->kstep[a]) - v * dt;        /* after this tick at this speed */
+			if (left <= 0 || v_stop(left, J > 0 ? 0.85 * A : A, J) < v) {
+				m->kstep[a] = 0; click = false;
+				m->kh_v[a] = v; m->kh_t[a] = m->held[a];
+			}
+		}
+		double vr = !ramp ? 0 : m->kh_v[a] > 0 ? m->kh_v[a] + JOG_RAMP_A * fmax(0, m->held[a] - m->kh_t[a]) : motion_jog_ramp(m->held[a]);
+		if (click || (ramp && vr <= 0)) {
+			s = click ? (m->kstep[a] > 0 ? 1 : -1) : m->jog[a];
+			double r = room(m, a, s);
+			if (r < 0.0005 && fabs(m->jv[a]) < 1e-9) {            /* at the limit: drop the rest */
+				m->kstep[a] = 0; m->jog[a] = 0;
+				if (r < 1e17) m->soft_stop = a + 1;
+				continue;
+			}
+			if (!click && fabs(m->jv[a]) < 1e-12) continue;      /* held, not yet continuous: wait */
+			dist = click ? fmin(fabs(m->kstep[a]), r) : 0;
+			vcap = approach_vcap(m, a, s, r, fmin(vcap, fmin(SET.jog_speed, click && m->kcap[a] > 0 ? m->kcap[a] : SET.jog_speed)));
+		} else if (jog) {
 			s = m->jog[a]; dist = room(m, a, s);
-			vcap = approach_vcap(m, a, s, dist, fmin(vcap, SET.jog_speed));
+			vcap = approach_vcap(m, a, s, dist, fmin(vcap, ramp ? fmin(vr, SET.jog_speed) : SET.jog_speed));
 			if (dist < 0.0005 && fabs(m->jv[a]) < 1e-9) {        /* arrived at the limit */
 				if (dist < 1e17) m->soft_stop = a + 1;
 				m->jog[a] = 0; continue;
@@ -627,7 +933,8 @@ static void run_simple(motion_t *m, double dt)
 		} else if (fabs(m->jv[a]) < 1e-12) continue;
 		double step = follow(m, a, s, dist, vcap, dt);
 		m->pos[a] += step;
-		if (wheel) { m->nudge[a] -= step; if (fabs(m->nudge[a]) < 1e-9) m->nudge[a] = 0; }
+		if (click) { m->kstep[a] -= step; if (fabs(m->kstep[a]) < 1e-9 || m->kstep[a] * s < 0) m->kstep[a] = 0; }
+		else if (wheel) { m->nudge[a] -= step; if (fabs(m->nudge[a]) < 1e-9) m->nudge[a] = 0; }
 		if (step) m->last_dir[a] = step > 0 ? 1 : -1;
 		any |= fabs(m->jv[a]) > 1e-12;
 	}
@@ -717,6 +1024,61 @@ static void run_home(motion_t *m, double dt)
 	}
 }
 
+/* ---- probing: homing's search, without the preset (a tool setter, later a touch plate) ---- */
+void motion_probe(motion_t *m, int axis, int dir, double max_travel, double seek, double latch)
+{
+	motion_stop(m, true);
+	memset(&m->probe, 0, sizeof m->probe);
+	m->probe.on = true; m->probe.axis = axis; m->probe.dir = dir >= 0 ? 1 : -1; m->probe.max = max_travel;
+	m->probe.v_seek = seek / 60.0; m->probe.v_latch = latch / 60.0;
+}
+
+static void probe_end(motion_t *m, int fail)
+{
+	m->probe.on = false; m->probe.fail = fail;
+	m->ev = fail ? MEV_PROBE_FAIL : MEV_PROBED;
+}
+
+static void run_probe(motion_t *m, double dt)
+{
+	int a = m->probe.axis, dir = m->probe.dir;
+	bool sw = m->probe_active && m->probe_active();
+	double step;
+	if (m->probe.phase == 0) {                         /* seek toward the probe */
+		if (sw && m->probe.travel == 0) { probe_end(m, 3); return; }   /* already pressed: wiring or a crash */
+		if (sw) m->probe.phase = 1;
+		else if (m->probe.travel >= m->probe.max) { m->probe.fail = 1; m->probe.phase = 9; }
+		else {
+			step = follow(m, a, dir, m->probe.max - m->probe.travel, m->probe.v_seek, dt);
+			m->pos[a] += step; m->probe.travel += fabs(step); m->last_dir[a] = dir;   /* a blocked axis still counts: it fails at max */
+			return;
+		}
+	}
+	if (m->probe.phase == 1) {                         /* pressed: brake to a stop (the probe's overtravel) */
+		m->pos[a] += follow(m, a, 0, 0, 0, dt);
+		if (fabs(m->jv[a]) > 1e-12) return;
+		m->probe.phase = 2; m->probe.travel = 0;
+	}
+	if (m->probe.phase == 2) {                         /* back off slowly until it releases: the trigger point */
+		if (sw) {
+			step = follow(m, a, -dir, 1e18, m->probe.v_latch, dt);
+			m->pos[a] += step; m->probe.travel += fabs(step); m->last_dir[a] = -dir;
+			if (m->probe.travel > 10) { m->probe.fail = 2; m->probe.phase = 9; }
+			return;
+		}
+		/* the counter at the release (as homing): the command runs the queue ahead of the motor */
+		int32_t cnt[NAXES];
+		if (!m->dry) { fpga_positions(m->f, cnt); m->probe.trig = (double)cnt[a] / SET.ax[a].steps_per_mm; }
+		else m->probe.trig = m->pos[a];
+		m->probe.phase = 3;
+	}
+	if (m->probe.phase == 3 || m->probe.phase == 9) {  /* brake; done once the FPGA has played it all */
+		if (fabs(m->jv[a]) > 1e-12) { m->pos[a] += follow(m, a, 0, 0, 0, dt); return; }
+		if (m->q_est > 0 || m->hw_busy) return;
+		probe_end(m, m->probe.phase == 9 ? m->probe.fail : 0);
+	}
+}
+
 /* ---- blocks (2026-11-01, docs/block-mode.md): one block per 10 ms carrying all axes ---- */
 #define BLOCK_DT 0.010
 
@@ -737,7 +1099,7 @@ static int emit_block(motion_t *m)
 			for (int k = 0; k < NAXES; k++) m->pos[k] = (double)m->steps[k] / SET.ax[k].steps_per_mm;
 			memcpy(m->plan_end, m->pos, sizeof m->plan_end);
 			memcpy(m->emit_pos, m->pos, sizeof m->emit_pos);
-			m->home.on = false;
+			m->home.on = false; m->probe.on = false;
 			return 0;
 		}
 		/* level gate: braking (stopping) and homing may run on into a switch, nothing else */
@@ -765,11 +1127,12 @@ static int emit_block(motion_t *m)
  * wall time. */
 static void tick_blocks(motion_t *m, double dt)
 {
-	m->hw_busy = fpga_moving(m->f);
-	m->q_est = fpga_block_queue(m->f);
+	motion_read_busy(m);
 	rescale(m);
 	if (m->stopping && (m->stop_left -= dt) < 0) { motion_stop(m, true); m->stop_cut = true; }
 	int target = (m->feed_ahead_ms > SET.queue_ms ? m->feed_ahead_ms : SET.queue_ms) / 10;
+	/* probing: only 30 ms queued - what is queued still plays after the touch (overtravel) */
+	if (motion_probing(m) && target > PROBE_QUEUE_BLOCKS) target = PROBE_QUEUE_BLOCKS;
 	if (target < 1) target = 1;
 	m->feed_ahead_ms = 0;
 	/* The FPGA stopped playing (2026-11-01: a bad word in a block did it): blocks queued, the
@@ -786,6 +1149,7 @@ static void tick_blocks(motion_t *m, double dt)
 	int q0 = m->q_est, sent = 0;
 	for (int i = 0; i < 32 && m->q_est < target && m->q_est < FPGA_QUEUE_FULL; i++) {
 		if (m->home.on) run_home(m, BLOCK_DT);
+		else if (m->probe.on) run_probe(m, BLOCK_DT);
 		else { run_lines(m, BLOCK_DT); run_simple(m, BLOCK_DT); }
 		if (!emit_block(m)) break;                         /* nothing to move: idle, or gated */
 		m->q_est++; sent++;
@@ -807,6 +1171,7 @@ void motion_tick(motion_t *m, double dt)
 	rescale(m);
 	if (m->stopping && (m->stop_left -= dt) < 0) { motion_stop(m, true); m->stop_cut = true; }
 	if (m->home.on) run_home(m, dt);
+	else if (m->probe.on) run_probe(m, dt);
 	else {
 		/* the path in steps of at most 10 ms, however long this tick was: the braking and
 		 * S-curve decisions are taken per step, so a late tick (a screen redraw) does not

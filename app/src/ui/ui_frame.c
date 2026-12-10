@@ -40,7 +40,7 @@ static void pill(fb_t *fb, int x, int y, const char *t, uint16_t c)
 
 static void topbar(fb_t *fb)
 {
-	static const char *const titles[SCR__N] = { "Run", "Jog", "Files", "Work zero & probe", "Tools", "Settings", "Macros", "Inputs & outputs" };
+	static const char *const titles[SCR__N] = { "Run", "Jog", "Files", "Work zero & probe", "Tools", "Settings", "Macros", "Inputs & outputs", "Custom moves" };
 	gfx_vgrad(fb, 0, 0, SCR_W, TOP_H, RGB(0x16, 0x44, 0x7e), RGB(0x0d, 0x2c, 0x56));
 	gfx_fill(fb, 0, TOP_H - 1, SCR_W, 1, COL_EDGE2);
 	gfx_coral(fb, 0, TOP_H - 6, SCR_W);                     /* coral divider under the top bar */
@@ -58,8 +58,12 @@ static void topbar(fb_t *fb)
 	char r[96];
 	snprintf(r, sizeof r, "G%d%s   Homed %s   LAN %s", 54 + WD.active, jobs > 1 ? "  ·  job" : "",
 		C.homed ? "XYZA" : "—", C.agent.on ? "agent" : "panel");
-	int rw = gfx_text_w(&font_12, r);
-	gfx_text_fit(fb, &font_14, x, 12, SCR_W - x - sww - rw - 40, COL_DIM, b);
+	int rw = gfx_text_w(&font_12, r), pw = 0;
+	if (SET.probe_port && ctl_probe_active()) {            /* owner: see a touch outside the I/O screen */
+		pw = gfx_text_w(&font_12, "PROBE") + 18 + 10;
+		pill(fb, SCR_W - sww - rw - 22 - pw, 10, "PROBE", COL_AMBER);
+	}
+	gfx_text_fit(fb, &font_14, x, 12, SCR_W - x - sww - rw - pw - 40, COL_DIM, b);
 	gfx_text(fb, &font_12, SCR_W - sww - rw - 22, 13, COL_DIM, r);
 	gfx_fill(fb, SCR_W - sww - 10, 9, sww, 24, gfx_mix(COL_BG1, sc, 4));
 	gfx_rect(fb, SCR_W - sww - 10, 9, sww, 24, gfx_mix(COL_BG1, sc, 9));
@@ -96,17 +100,18 @@ static void banner(fb_t *fb)
 	else if (C.m == M_OFF) { c0 = COL_AMBER; tc = COL_BLACK; snprintf(b, sizeof b, "DRIVES OFF  ·  %s  ·  press RESET to switch the drives on",
 		C.stop_cause[0] ? C.stop_cause : "switched off"); }
 	else if (C.countdown) { c0 = RGB(0x1c, 0x6f, 0xd0); snprintf(b, sizeof b, "REMOTE START in %d s   requested over the API  ·  Reset cancels", C.countdown); }
+	else if (C.rewind_ask && now_ms() - C.rewind_ask < 5000) {   /* before the hold's own message: Reset was pressed on it */
+		c0 = COL_AMBER; tc = COL_BLACK;
+		if (C.m == M_HOLD) snprintf(b, sizeof b, "END the run and go back to the BEGINNING (line 1)?  ·  Press RESET again to confirm  ·  any other key: stay on hold");
+		else snprintf(b, sizeof b, "Go back to the BEGINNING (line 1)?  ·  Press RESET again to confirm  ·  any other key: stay at line %d",
+			(C.resume_line >= 0 ? C.resume_line : C.work_done) + 1);
+	}
 	else if (C.m == M_HOLD && C.pause_msg[0]) { c0 = COL_AMBER; tc = COL_BLACK; snprintf(b, sizeof b, "%s", C.pause_msg); }
 	else if (C.m == M_TOOL) {
 		c0 = COL_AMBER; tc = COL_BLACK;
 		char d[24] = "";
 		if (C.tc_tool >= 1 && C.tc_tool <= NTOOLS && WD.tool[C.tc_tool - 1].dia > 0) { char v[16]; fmt_tool(v, sizeof v, WD.tool[C.tc_tool - 1].dia); snprintf(d, sizeof d, " (Ø%s)", v); }
 		snprintf(b, sizeof b, "TOOL CHANGE  ·  put in T%d%s  ·  Mode = jog, touch off Z if needed  ·  F1 Start = back to the program  ·  F3 Reset stops", C.tc_tool, d);
-	}
-	else if (C.rewind_ask && now_ms() - C.rewind_ask < 5000) {
-		c0 = COL_AMBER; tc = COL_BLACK;
-		snprintf(b, sizeof b, "Go back to the BEGINNING (line 1)?  ·  Press RESET again to confirm  ·  any other key: stay at line %d",
-			(C.resume_line >= 0 ? C.resume_line : C.work_done) + 1);
 	}
 	else if (C.m == M_MOVE && C.move_name[0]) {
 		c0 = RGB(0x1c, 0x6f, 0xd0);
@@ -126,13 +131,14 @@ static void banner(fb_t *fb)
 	gfx_text_fit(fb, &font_16, 12, BODY_Y + 5, CONTENT_W - 24, tc, b);
 }
 
+#define SK_OFF_TXT RGB(0x76, 0x84, 0x9a)                   /* SK_OFF: the label, a little under half-way from the key's blue to white */
+#define SK_OFF_SUB RGB(0x52, 0x64, 0x80)                   /* ... its F number and second line, a step dimmer */
 static void softkeys(fb_t *fb, const sk_t sk[7])
 {
 	int y = SCR_H - SK_H, w = SCR_W / 8;
 	gfx_vgrad(fb, 0, y, SCR_W, SK_H, RGB(0x0d, 0x2c, 0x56), RGB(0x08, 0x1f, 0x3f));
 	gfx_fill(fb, 0, y, SCR_W, 1, COL_EDGE2);
 	gfx_coral(fb, 0, y - 7, SCR_W);                          /* and above the soft keys */
-	uint16_t lc = U.shift ? COL_AMBER : (U.pagesel || U.wcssel) ? COL_CYAN : COL_TXT, fc = U.shift ? COL_AMBER : COL_CYAN;
 	if (U.pagesel || U.wcssel) gfx_fill(fb, 0, y + 1, w * 7, SK_H - 1, RGB(0x0b, 0x3a, 0x52));   /* the screen menu is open */
 	/* user 2026-10-23: keys that do nothing right now (the digit editor is open) are greyed out
 	 * until barely visible; Pause / Reset stay lit while something moves */
@@ -141,7 +147,19 @@ static void softkeys(fb_t *fb, const sk_t sk[7])
 	for (int i = 0; i < 8; i++) {
 		int x = i * w;
 		if (i) gfx_fill(fb, x, y + 6, 1, SK_H - 12, COL_EDGE);
+		/* Shift turns a key orange only when it changes it (owner 2026-12-09) */
+		bool alt = U.shift && i < 7 && (ui_sk_alt >> i & 1);
+		uint16_t lc = alt ? COL_AMBER : (U.pagesel || U.wcssel) ? COL_CYAN : COL_TXT, fc = alt ? COL_AMBER : COL_CYAN;
 		bool dis = U.ed.on && i < 7 && !(moving && (i == 1 || i == 2));
+		if (!dis && i < 7 && sk[i].on == SK_OFF) {
+			/* a key that does nothing in this state: readable, plainly not lit - halfway between an
+			 * enabled key's white and the key's blue (owner 2026-12-09: the editor's grey was too faint) */
+			char f[4]; snprintf(f, sizeof f, "F%d", i + 1);
+			gfx_text_c(fb, &font_12, x + w / 2, y + 2, SK_OFF_SUB, f);
+			gfx_text_c(fb, &font_16, x + w / 2, y + 15, SK_OFF_TXT, sk[i].label ? sk[i].label : "—");
+			if (sk[i].sub) gfx_text_c(fb, &font_12, x + w / 2, y + 34, SK_OFF_SUB, sk[i].sub);
+			continue;
+		}
 		if (dis) {
 			char f[4]; snprintf(f, sizeof f, "F%d", i + 1);
 			gfx_text_c(fb, &font_12, x + w / 2, y + 2, off, f);
@@ -156,6 +174,14 @@ static void softkeys(fb_t *fb, const sk_t sk[7])
 			continue;
 		}
 		char f[4]; snprintf(f, sizeof f, "F%d", i + 1);
+		if (sk[i].on == 1) {                              /* an active mode or menu: the whole key orange */
+			uint16_t lt = RGB(0xff, 0xe2, 0xad);
+			gfx_fill(fb, x + 2, y + 2, w - 3, SK_H - 3, COL_ACTIVE);
+			gfx_text_c(fb, &font_12, x + w / 2, y + 2, lt, f);
+			gfx_text_c(fb, &font_16, x + w / 2, y + 15, COL_TXT, sk[i].label ? sk[i].label : "—");
+			if (sk[i].sub) gfx_text_c(fb, &font_12, x + w / 2, y + 34, lt, sk[i].sub);
+			continue;
+		}
 		gfx_text_c(fb, &font_12, x + w / 2, y + 2, fc, f);
 		gfx_text_c(fb, &font_16, x + w / 2, y + 15, sk[i].label ? lc : COL_DIM2, sk[i].label ? sk[i].label : "—");
 		if (sk[i].sub) gfx_text_c(fb, &font_12, x + w / 2, y + 34, sk[i].subc ? sk[i].subc : COL_DIM, sk[i].sub);
@@ -165,8 +191,8 @@ static void softkeys(fb_t *fb, const sk_t sk[7])
 static void side_label(fb_t *fb, int cy, const char *key, const char *main, const char *sub, int style)
 {
 	int x = CONTENT_W + 4, w = SIDE_W - 4, h = 58, y = cy - h / 2;
-	uint16_t a = style == 1 ? RGB(0x78, 0x50, 0x0a) : RGB(0x11, 0x34, 0x62);
-	uint16_t b = style == 1 ? RGB(0xbe, 0x80, 0x14) : RGB(0x1d, 0x58, 0xa3);
+	uint16_t a = style == 1 ? COL_ACTIVE : RGB(0x11, 0x34, 0x62);   /* style 1 = active (Shift on): orange */
+	uint16_t b = style == 1 ? COL_ACTIVE : RGB(0x1d, 0x58, 0xa3);
 	if (style == 2) { a = gfx_mix(COL_BG1, a, 8); b = gfx_mix(COL_BG1, b, 8); }
 	gfx_hgrad(fb, x, y, w, h, a, b);
 	gfx_rect(fb, x, y, w + 1, h, style == 1 ? COL_AMBER : COL_EDGE2);
@@ -179,9 +205,13 @@ static void side_label(fb_t *fb, int cy, const char *key, const char *main, cons
 
 static void side_strip(fb_t *fb)
 {
+	/* Custom moves draws its own six step buttons out to the edge, one label per key (owner,
+	 * local-86: "9 button hints for 6 buttons ... just remove the original") */
+	if (U.screen == SCR_CUSTOM && custom_own_keys()) return;
 	char tab[64], tsub[32], s1[64], s2[96];
-	int n = ui_npanes(U.screen), p = ui_pane();
-	if (n > 1) { snprintf(tab, sizeof tab, "→ %s", ui_pane_name(U.screen, p + 1)); snprintf(tsub, sizeof tsub, "pane %d/%d", p + 1, n); }
+	/* the panes Tab reaches now: 1/2 and 2/2 while a program runs, the jog pane is skipped then */
+	int n = ui_pane_count(), p = ui_pane();
+	if (n > 1) { snprintf(tab, sizeof tab, "→ %s", ui_pane_name(U.screen, ui_pane_step(1))); snprintf(tsub, sizeof tsub, "pane %d/%d", ui_pane_pos() + 1, n); }
 	else { snprintf(tab, sizeof tab, "—"); snprintf(tsub, sizeof tsub, "one pane"); }
 	if (U.ed.on) { snprintf(s1, sizeof s1, "ALT"); snprintf(s2, sizeof s2, "ZERO = clear"); }
 	else if (U.screen == SCR_JOG && p == 0) {
@@ -191,18 +221,18 @@ static void side_strip(fb_t *fb)
 	} else if (U.screen == SCR_RUN || U.screen == SCR_JOG) { snprintf(s1, sizeof s1, "ALT"); snprintf(s2, sizeof s2, "2nd functions F1-F6"); }
 	else { snprintf(s1, sizeof s1, "ALT"); snprintf(s2, sizeof s2, "reverse Tab, last screen"); }
 	if (hmsg_pending()) snprintf(s2, sizeof s2, "then F7 = message OK");
-	if (U.shift) { char t[96]; snprintf(t, sizeof t, "ON · %.80s", s2); snprintf(s2, sizeof s2, "%s", t); }
 	bool lock = ctl_busy() && U.screen != SCR_JOG;
 	side_label(fb, 166, "TAB", tab, tsub, U.ed.on ? 2 : 0);
 	side_label(fb, 309, "SHIFT", s1, s2, U.shift ? 1 : 0);
 	bool running = C.m == M_RUN || C.m == M_HOLD || C.m == M_TOOL;
-	if (running && U.screen != SCR_RUN) side_label(fb, 453, "MODE", "→ RUN", "program running", 0);   /* MODE returns to the program from any screen */
+	if (U.pagesel) side_label(fb, 453, "MODE", "→ Moves", "custom moves", 0);   /* Page R open: Mode opens Custom moves */
+	else if (running && U.screen != SCR_RUN) side_label(fb, 453, "MODE", "→ RUN", "program running", 0);   /* MODE returns to the program from any screen */
 	else side_label(fb, 453, "MODE", U.screen == SCR_JOG ? "→ RUN" : lock ? "JOG locked" : "→ JOG", U.screen == SCR_JOG ? "auto" : "manual", lock || U.ed.on ? 2 : 0);
 }
 
 static void toast(fb_t *fb)
 {
-	if (!C.msg[0] || now_ms() - C.msg_t > (C.msg_bad ? 3500u : 2500u)) return;
+	if (!C.msg[0] || now_ms() - C.msg_t > (C.msg_ms ? C.msg_ms : C.msg_bad ? 3500u : 2500u)) return;
 	int w = gfx_text_w(&font_14, C.msg) + 28;
 	if (w > CONTENT_W - 20) w = CONTENT_W - 20;
 	int x = (CONTENT_W - w) / 2, y = SCR_H - SK_H - 40;

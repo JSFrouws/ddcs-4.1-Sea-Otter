@@ -1,7 +1,9 @@
 /* Pendant (optional - every action also has a panel key):
  *   wheel, hold released ........ MOVE: cursor / list focus / turn the view, never changes values
  *   wheel, hold, axis OFF ........ CHANGE: digit, field value, tilt, program scrub (X1/X10/X100);
- *                                  while running: X1 feed %, X10 spindle %, X100 feed % ×10
+ *                                  while running: X1 feed %, X10 spindle %, X100 nothing;
+ *                                  Run's Program pane while it browses (Enter there, or on
+ *                                  Hold): the wheel scrolls the listing, no override
  *   wheel, hold, axis X/Y/Z/4 .... JOG 0.001 / 0.010 / 0.100 mm per detent (state machine permitting)
  *   quick press of hold (< quick_ms, no turning, axis OFF) = Enter on the focused item
  * Positions 5 and 6 of the axis switch have no wires: they read exactly like OFF.
@@ -30,9 +32,9 @@ void ui_pendant_nav(int n)
 {
 	if (U.ed.on) { ui_editor_key(n > 0 ? K_XP : K_XM, false); U.dirty = true; return; }
 	extern bool set_inline_active(void);
-	if (set_inline_active()) { ctl_toast(false, "Hold and turn to change the value, quick press to accept"); return; }
+	if (set_inline_active()) { ctl_toast(false, "Hold and turn to change, quick press to accept"); return; }
 	int p = ui_pane();
-	if (U.screen == SCR_JOG && p == 0) { ctl_toast(false, "Hold the dead-man with an axis picked (X Y Z 4) to jog"); return; }
+	if (U.screen == SCR_JOG && p == 0) { ctl_toast(false, "To jog: pick X Y Z 4, hold the dead-man"); return; }
 	if ((U.screen == SCR_RUN && p == 0) || (U.screen == SCR_FILES && p == 1)) { ui_view_key(n > 0 ? K_XP : K_XM); U.dirty = true; return; }
 	nav_key(n, K_YP, K_YM);
 }
@@ -41,9 +43,11 @@ void ui_pendant_change(int n)
 {
 	U.dirty = true;
 	if (U.ed.on) { ui_editor_turn(n); return; }
-	if (C.m == M_RUN || C.m == M_HOLD) {
+	bool browse = U.screen == SCR_RUN && ui_pane() == 1 && !run_following();   /* the listing is the wheel's */
+	if ((C.m == M_RUN || C.m == M_HOLD) && !browse) {
 		int mult = C.pend.mult;
-		arg_t a = { .kind = mult == 10 ? 1 : 0, .delta = n * (mult == 100 ? 10 : 2) };   /* 2 % steps (x100: 10 %) */
+		if (mult == 100) return;                                     /* X100 changes nothing here (owner: no 10 % feed steps) */
+		arg_t a = { .kind = mult == 10 ? 1 : 0, .delta = n * 2 };    /* 2 % per click: X1 feed, X10 spindle */
 		act(C_OVERRIDE, &a, SRC_PANEL);
 		ctl_toast(false, a.kind ? "Spindle %d%%" : "Feed %d%%  ·  rapid %d%%", a.kind ? C.mo.spin_ov : C.mo.feed_ov, rapid_override(C.mo.feed_ov));
 		return;
