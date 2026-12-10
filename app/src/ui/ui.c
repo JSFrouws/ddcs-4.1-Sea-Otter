@@ -368,17 +368,21 @@ static void soft_keys(sk_t sk[7])
 		for (int i = 0; i < 6; i++) sk[i] = (sk_t){ SCR_SHORT[PAGE_KEYS[i]], PAGE_KEYS[i] == U.screen ? "screen · here" : "screen" };
 		sk[6] = (sk_t){ "Page R", "close · Mode: moves", 0, 1 };
 	}
-	if (C.m == M_TOOL) sk[2] = (sk_t){ "Reset", "stop program" };
-	/* F3 is Reset on every screen at a limit or with a macro armed: the key says so */
-	if (U.screen != SCR_RUN && !U.pagesel && !U.wcssel && !U.homesel && (C.m == M_LIMIT || (C.macro_on && C.m == M_IDLE)))
-		sk[2] = (sk_t){ "Reset", C.m == M_LIMIT ? "stop" : "cancel macro" };
+	/* F3 reads what its press does in this state (owner 2026-12-10: "if it is not a reset, use
+	 * the word Stop"): Stop where it sends C_STOP - the run or move ends, the resume point
+	 * stays; Reset only where it goes back to line 1. The same on every screen; see key_do */
+	bool menus = U.pagesel || U.wcssel || U.homesel;
+	if (C.m == M_TOOL) sk[2] = (sk_t){ "Stop", "ends the program" };
+	if (C.m == M_LIMIT && !menus) sk[2] = (sk_t){ "Stop", "all off" };
+	if (C.macro_on && C.m == M_IDLE && !menus) sk[2] = (sk_t){ "Stop", "cancel macro" };
+	if (C.countdown && !menus) sk[2] = (sk_t){ "Stop", "cancel start" };
 	bool save = U.screen == SCR_SETTINGS && !U.pagesel;   /* F1 there is Save in every state */
 	if (ctl_busy()) {                       /* while anything moves, F2/F3 are Pause/Reset everywhere */
 		if (C.m == M_HOLD) sk[1] = (sk_t){ "Stop", C.hold_move ? "end the move" : "end the run" };
 		else sk[1] = (sk_t){ "Pause", C.m == M_RUN || C.m == M_MOVE ? "feed hold" : C.m == M_HOMING ? "ends homing" : "ends probing" };
-		if (run_reset_locked()) sk[2] = (sk_t){ "Reset", "pause first", 0, SK_OFF };
+		if (run_reset_locked()) sk[2] = (sk_t){ "Stop", "pause first", 0, SK_OFF };
 		else if (run_reset_rewinds()) sk[2] = (sk_t){ "Reset", run_rewind_asking() ? "again = line 1" : "to line 1 (asks)" };
-		else sk[2] = (sk_t){ "Reset", "stop" };
+		else sk[2] = (sk_t){ "Stop", C.macro_on ? "ends the macro" : C.m == M_HOMING ? "ends homing" : C.m == M_PROBING ? "ends probing" : "ends the move" };
 		if (U.screen != SCR_RUN && !U.pagesel && !save) sk[0] = (sk_t){ NULL, NULL };
 		if (save) { /* stays Save */ }
 		else if (C.m == M_HOLD) sk[0] = (sk_t){ "Start", "resume", 0, ui_sk_can(C_START, NULL) };
@@ -386,8 +390,8 @@ static void soft_keys(sk_t sk[7])
 		 * is greyed out; the Run page greys Pause out while nothing does (run_sk) */
 		else if (U.screen == SCR_RUN && !U.pagesel && !U.wcssel && !U.homesel) sk[0].on = SK_OFF;
 	}
-	if (C.m == M_OFF) sk[2] = (sk_t){ "Reset", "drives ON" };
-	if (C.m == M_ESTOP) sk[2] = (sk_t){ "Reset", "release E-stop", 0, SK_OFF };   /* the press only says so */
+	if (C.m == M_OFF) sk[2] = (sk_t){ "Drives", "switch ON" };
+	if (C.m == M_ESTOP) sk[2] = (sk_t){ "E-stop", "release it", 0, SK_OFF };   /* the press only says so */
 }
 
 void ui_render(fb_t *fb)

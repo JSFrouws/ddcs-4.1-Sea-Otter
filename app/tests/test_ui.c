@@ -629,6 +629,7 @@ void test_ui(void)
 			CHECK(ui_pane_count() == 3 && ui_pane_pos() == 0 && ui_pane_step(1) == 1 && ui_pane_step(-1) == 2);
 			/* a remote start counting down: the arming stays what was asked for */
 			C.countdown = 3; ui_render(&fb);
+			CHECK(!strcmp(ui_sk_shown[2].label, "Stop") && !strcmp(ui_sk_shown[2].sub, "cancel start"));
 			CHECK(ui_sk_shown[4].on == SK_OFF);
 			ui_key(K_F5); CHECK(C.armed == ARM_TRYCUT && strstr(C.msg, "counting down"));
 			C.countdown = 0;
@@ -933,7 +934,7 @@ void test_ui(void)
 			CHECK(act(C_DRIVES_OFF, NULL, SRC_PANEL) && C.m == M_OFF);
 			C.msg[0] = 0; ui_render(&fb); snap("16b_jog_drives_off");
 			CHECK(ui_sk_shown[0].on == SK_OFF && ui_sk_shown[1].on == SK_OFF && ui_sk_shown[5].on == SK_OFF);
-			CHECK(!strcmp(ui_sk_shown[2].label, "Reset") && ui_sk_shown[2].on != SK_OFF);   /* F3: drives on */
+			CHECK(!strcmp(ui_sk_shown[2].label, "Drives") && ui_sk_shown[2].on != SK_OFF);   /* F3: drives on */
 			CHECK(ui_sk_shown[3].on != SK_OFF && ui_sk_shown[4].on != SK_OFF);   /* Step and WCS still work */
 			ui_key(K_F1); CHECK(!U.homesel && strstr(C.msg, "Drives are off"));
 			U.shift = true; ui_render(&fb);
@@ -963,7 +964,7 @@ void test_ui(void)
 			U.pane[SCR_RUN] = 0;
 			/* E-stop: Reset only says "release it", so it is greyed out as well */
 			SIM.ext_estop = true; fx_run(30); ui_render(&fb);
-			CHECK(C.m == M_ESTOP && !strcmp(ui_sk_shown[2].label, "Reset") && ui_sk_shown[2].on == SK_OFF && ui_sk_shown[0].on == SK_OFF);
+			CHECK(C.m == M_ESTOP && !strcmp(ui_sk_shown[2].label, "E-stop") && ui_sk_shown[2].on == SK_OFF && ui_sk_shown[0].on == SK_OFF);
 			SIM.ext_estop = false; fx_run(30);
 			CHECK(C.m == M_IDLE);
 			/* no program: Start is refused; with Shift too ("from line"), and so is Goto line */
@@ -1084,7 +1085,7 @@ void test_ui(void)
 			CHECK(walk_dead_keys(M_RUN) > 20);
 			U.screen = SCR_SETTINGS; ui_render(&fb); snap("17b_settings_running");
 			CHECK(!strcmp(ui_sk_shown[0].label, "Save") && ui_sk_shown[0].on == SK_OFF);
-			CHECK(!strcmp(ui_sk_shown[1].label, "Pause") && !strcmp(ui_sk_shown[2].label, "Reset"));
+			CHECK(!strcmp(ui_sk_shown[1].label, "Pause") && !strcmp(ui_sk_shown[2].label, "Stop") && ui_sk_shown[2].on == SK_OFF);
 			ui_key(K_F1); CHECK(C.m == M_RUN && strstr(C.msg, "Saving is not possible while a program runs"));
 			U.shift = true; ui_render(&fb);
 			CHECK(!strcmp(ui_sk_shown[3].label, "Factory") && ui_sk_shown[3].on == SK_OFF);
@@ -1094,6 +1095,9 @@ void test_ui(void)
 			fx_run(300); ui_render(&fb);
 			CHECK(C.m == M_HOLD && U.screen == SCR_SETTINGS);
 			CHECK(!strcmp(ui_sk_shown[0].label, "Save") && ui_sk_shown[0].on != SK_OFF && !strcmp(ui_sk_shown[1].label, "Stop"));
+			/* F3 reads what it does: on a paused program it goes back to line 1 - Reset; a macro
+			 * armed or a remote start counting down it only stops - Stop */
+			CHECK(!strcmp(ui_sk_shown[2].label, "Reset") && strstr(ui_sk_shown[2].sub, "line 1"));
 			C.msg[0] = 0; ui_key(K_F1);
 			CHECK(C.m == M_HOLD && strstr(C.msg, "Settings saved"));   /* not Start: the run stays on hold */
 			U.shift = true; ui_key(K_F4); CHECK(!set_asking());  /* no factory reset under a paused program */

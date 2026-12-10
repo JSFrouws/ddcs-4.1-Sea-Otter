@@ -476,7 +476,10 @@ void run_sk(sk_t sk[7])
 	snprintf(s5, sizeof s5, "armed: %s", ARMED[C.armed]);
 	sk[0] = (sk_t){ "Start", s1, 0, ui_sk_can(C_START, NULL) };   /* no program, not homed, outside the limits ... */
 	sk[1] = (sk_t){ "Pause", "feed hold", 0, can(C_PAUSE, NULL, SRC_PANEL) ? SK_OFF : 0 };   /* nothing to pause: greyed out */
-	sk[2] = (sk_t){ "Reset", rewind_asking() ? "again = line 1" : C.resume_line >= 0 || C.work_done >= 0 ? "to line 1 (asks)" : C.agent.on ? "close agent card" : "stop" };
+	/* F3 by what it does: back to line 1 = Reset; the agent card = Close; else C_STOP = Stop */
+	if (rewind_asking() || C.resume_line >= 0 || C.work_done >= 0) sk[2] = (sk_t){ "Reset", rewind_asking() ? "again = line 1" : "to line 1 (asks)" };
+	else if (C.agent.on && motion_idle(&C.mo)) sk[2] = (sk_t){ "Close", "agent card" };
+	else sk[2] = (sk_t){ "Stop", "all off" };
 	/* the state it is in, not the next one (user 2026-11-02); F4 cycles 2D -> ISO -> G-code */
 	sk[3] = (sk_t){ "View", U.view.saver ? "G-code" : U.view.iso ? "ISO" : "2D plan" };
 	sk[4] = (sk_t){ "TryCut", s5, 0, run_arm_why() ? SK_OFF : 0 };

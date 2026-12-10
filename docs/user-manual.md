@@ -81,7 +81,7 @@ Remote access with a password: [ssh-setup.md](ssh-setup.md).
 | **Cancel** | Back / discard |
 | **F1 Start** | Start or resume the program |
 | **F2 Pause** | Feed hold on **every** screen while something moves. Once the program is on hold the key reads **Stop**: it ends the run and keeps the resume point |
-| **F3 Reset** | Stops a jog, homing, a Goto move, a macro, probing or a tool change on **every** screen. It does **not** stop a running program (the key is greyed out: Pause first); on a paused program it asks *back to line 1?*. Also switches the drives on after DRIVES OFF |
+| **F3** (called *F3 Reset* in this manual) | The key reads what a press does right now, on every screen. **Stop**: it ends what is going on and the resume point stays: homing (*ends homing*), a Goto move (*ends the move*), probing, a macro (*ends the macro*, or *cancel macro* before Start), a tool change (*ends the program*), a remote start counting down (*cancel start*), at a limit or idle on Run (*all off*: spindle, coolant, outputs). While a program runs it reads **Stop · pause first**, greyed out: it does **not** stop a running program. **Reset**: only where it goes back to line 1: on a paused program, or on Run with a resume point (*to line 1 (asks)*). **Drives · switch ON** after DRIVES OFF. **E-stop · release it** (greyed out) while the E-stop is pressed. **Close · agent card** on Run with an agent card open. Never Pause |
 
 **The screen menu** (Page R, then):
 
