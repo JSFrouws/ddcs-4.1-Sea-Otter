@@ -734,9 +734,24 @@ the pendant alone can do everything.
   when the screen is left or when the machine is no longer idle, and while one is up no soft
   key does anything. Before anything is reset, the settings as they are go into a file next
   to the settings file, named after it with `.before-defaults-` and the date and time; the
-  message names it, and if that file cannot be written nothing is reset. To go back, copy
-  that file over the settings file (network share or SSH) and restart. There is no reset of a
-  single setting; a single value is changed by editing it.
+  message names it, and if that file cannot be written nothing is reset. To go back, use
+  **Restore** (next point). There is no reset of a single setting; a single value is changed
+  by editing it.
+- **Restore a backup: Shift + F5**, only while the machine is idle. It lists the backups
+  next to the settings file (those saved before a factory reset, `.before-defaults-`, and
+  before an earlier restore, `.before-restore-`) and the export on a USB stick if one is in
+  (`seaotter-settings.cfg`, or the older `pandora-settings.cfg`), newest first, at most
+  twelve. Each line gives the file's date and time, what it is, and how many settings differ
+  from the ones in use now, in amber when axis settings are among them. **Y±** picks one, **Enter** asks once (*Restore the settings of ...?*) and Enter
+  there restores it; any other key answers *Nothing changed*. **Cancel**, **F5** or any
+  other key leaves the list.
+  Before the restore the settings as they are go into a new `.before-restore-` file (if it
+  cannot be written, nothing is restored), so a restore can itself be undone from the same
+  list. The file is read like the settings file at start-up, on top of the defaults: a
+  setting the file does not have takes its default, a line this version does not know is
+  ignored. The axis configuration applies at once, and when axis settings changed the
+  message says **HOME AGAIN**: the position the machine thinks it has no longer fits. The
+  work offsets, the tool table, the macros and the loaded program are not touched.
 
 Useful ones: *Display › Default toolpath view* (2D / ISO / G-code view) ·
 *G-code* (§ 10: G4 P in seconds or ms, G43 tool length, G41/G42, block delete) ·

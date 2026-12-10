@@ -3,6 +3,9 @@
 #include <stdio.h>
 #include <string.h>
 #include <time.h>
+#include <math.h>
+#include <dirent.h>
+#include <sys/stat.h>
 #include "ui.h"
 
 /* Inline edit (on/off, choice lists, integers < 100): same flow as the digit editor -
@@ -58,10 +61,18 @@ static int def_step;                               /* 1 "Are you sure?", 2 "Are 
 #define DEF_ASK_MS 30000
 #define DEF_LOCK_MS 1000                           /* the second box: no key counts before this */
 
+/* the restore list (further down) */
+#define RST_MAX 12
+static struct {
+	bool on;
+	int n, cur;
+	struct { char path[400]; time_t t; int diff; bool axis, usb; } e[RST_MAX];
+} rst;
+
 static const char *defaults_why(void)
 {
 	if (can(C_EDIT_SETTING, NULL, SRC_PANEL) || !motion_idle(&C.mo) || C.macro_on || C.countdown)
-		return "Factory defaults only while the machine is idle";
+		return "Settings are reset or restored only while the machine is idle";
 	return NULL;
 }
 
@@ -69,20 +80,27 @@ bool set_asking(void)
 {
 	if (def_ask && (U.screen != SCR_SETTINGS || now_ms() - def_ask > DEF_ASK_MS || defaults_why())) def_ask = 0;
 	if (!def_ask) def_step = 0;
+	if (rst.on && (U.screen != SCR_SETTINGS || defaults_why())) rst.on = false;   /* the restore list goes the same way */
 	return def_ask != 0;
 }
 
 int set_ask_step(void) { return set_asking() ? def_step : 0; }
 
-static void defaults_now(void)
+/* the settings as they are, into <settings file>.before-<why>-<date>-<time>; 0 = written */
+static int backup_now(const char *why, char *bak, size_t n)
 {
-	char bak[400];
 	time_t t = time(NULL);
 	struct tm tm;
 	localtime_r(&t, &tm);
-	snprintf(bak, sizeof bak, "%.300s.before-defaults-%04d%02d%02d-%02d%02d%02d", C.cfg_path,
+	snprintf(bak, n, "%.300s.before-%s-%04d%02d%02d-%02d%02d%02d", C.cfg_path, why,
 		tm.tm_year + 1900, tm.tm_mon + 1, tm.tm_mday, tm.tm_hour, tm.tm_min, tm.tm_sec);
-	if (settings_save(bak)) { ctl_toast(true, "Could not write the backup file - the settings stay as they are"); return; }
+	return settings_save(bak);
+}
+
+static void defaults_now(void)
+{
+	char bak[400];
+	if (backup_now("defaults", bak, sizeof bak)) { ctl_toast(true, "Could not write the backup file - the settings stay as they are"); return; }
 	settings_defaults(&SET); ctl_apply_axis_config(); settings_save(C.cfg_path);
 	const char *base = strrchr(bak, '/');
 	ctl_toast(false, "ALL settings are factory defaults now. The old ones are kept in %.90s", base ? base + 1 : bak);
@@ -218,7 +236,131 @@ static void ask_box(fb_t *fb, int top, int h)
 	gfx_text_c(fb, &font_16, bx + bw / 2, by + bh - 44, COL_TXT, "MODIFY = yes, reset EVERYTHING now   ·   any other key = no");
 }
 
-void set_render(fb_t *fb)
+
+/* ---- restore ----
+ * Shift + F5 lists the settings files there are to go back to: the dated backups next to the
+ * settings file (written before a factory reset and before a restore) and an export on a USB
+ * stick, newest first, each with how many settings differ from now. Enter on one asks once,
+ * saves the settings as they are (same dated scheme), then loads it as at start-up: the
+ * defaults first, then the file - a key the file does not have takes its default, a key this
+ * version does not know is ignored. Idle only, as the factory reset. */
+
+/* how many settings would change if `path` were loaded; -1: not readable. *axis: an axis one */
+static int diff_count(const char *path, bool *axis)
+{
+	static settings_t keep;
+	static double was[1024];
+	int n = 0;
+	if (NSETTINGS > (int)ARRAY_LEN(was)) return -1;
+	memcpy(&keep, &SET, sizeof SET);
+	for (int i = 0; i < NSETTINGS; i++) was[i] = setting_get(&SETTINGS[i]);
+	settings_defaults(&SET);
+	int r = settings_load(path);
+	*axis = false;
+	for (int i = 0; i < NSETTINGS; i++) {
+		/* the file holds six digits (settings_save): closer than that is the same value */
+		double d = fabs(setting_get(&SETTINGS[i]) - was[i]), tol = 1e-5 * fmax(1, fabs(was[i]));
+		if (d > tol) { n++; if (!strncmp(SETTINGS[i].key, "axis.", 5)) *axis = true; }
+	}
+	memcpy(&SET, &keep, sizeof SET);
+	return r ? -1 : n;
+}
+
+static void rst_add(const char *path, bool usb)
+{
+	struct stat st;
+	bool axis;
+	if (stat(path, &st)) return;
+	int d = diff_count(path, &axis);
+	if (d < 0) return;
+	int at = rst.n;
+	if (at >= RST_MAX) {                                 /* full: the oldest makes room for a newer one */
+		at = 0;
+		for (int i = 1; i < RST_MAX; i++) if (rst.e[i].t < rst.e[at].t) at = i;
+		if (rst.e[at].t >= st.st_mtime) return;
+	} else rst.n++;
+	snprintf(rst.e[at].path, sizeof rst.e[at].path, "%s", path);
+	rst.e[at].t = st.st_mtime; rst.e[at].diff = d; rst.e[at].axis = axis; rst.e[at].usb = usb;
+}
+
+static void rst_scan(void)
+{
+	rst.n = 0;
+	char dir[320], p[400];
+	snprintf(dir, sizeof dir, "%.300s", C.cfg_path);
+	char *sl = strrchr(dir, '/');
+	const char *base = sl ? sl + 1 : C.cfg_path;
+	char pre[120];
+	snprintf(pre, sizeof pre, "%.100s.before-", base);
+	if (sl) *sl = 0; else snprintf(dir, sizeof dir, ".");
+	DIR *d = opendir(dir);
+	for (struct dirent *de; d && (de = readdir(d)); ) {
+		if (strncmp(de->d_name, pre, strlen(pre))) continue;
+		snprintf(p, sizeof p, "%.300s/%.90s", dir, de->d_name);
+		rst_add(p, false);
+	}
+	if (d) closedir(d);
+	/* the export of F4; a stick written by an earlier version has the old file name */
+	static const char *const USB[] = { "/udisk-sda1/seaotter-settings.cfg", "/udisk-sda/seaotter-settings.cfg",
+		"/udisk-sda1/pandora-settings.cfg", "/udisk-sda/pandora-settings.cfg" };
+	for (size_t i = 0; i < ARRAY_LEN(USB); i++) rst_add(USB[i], true);
+	for (int i = 1; i < rst.n; i++)                       /* newest first */
+		for (int j = i; j > 0 && rst.e[j].t > rst.e[j - 1].t; j--) {
+			__typeof__(rst.e[0]) t = rst.e[j]; rst.e[j] = rst.e[j - 1]; rst.e[j - 1] = t;
+		}
+}
+
+static void rst_when(int i, char *b, size_t n)
+{
+	struct tm tm;
+	localtime_r(&rst.e[i].t, &tm);
+	snprintf(b, n, "%04d-%02d-%02d %02d:%02d", tm.tm_year + 1900, tm.tm_mon + 1, tm.tm_mday, tm.tm_hour, tm.tm_min);
+}
+
+static const char *rst_kind(int i)
+{
+	return rst.e[i].usb ? "export on the USB stick" : strstr(rst.e[i].path, ".before-defaults-") ? "saved before a factory reset"
+		: strstr(rst.e[i].path, ".before-restore-") ? "saved before a restore" : "backup";
+}
+
+static void restore_yes(int i)
+{
+	if (defaults_why()) { ctl_toast(true, "%s", defaults_why()); return; }
+	if (i < 0 || i >= rst.n) return;
+	bool axis;
+	int n = diff_count(rst.e[i].path, &axis);
+	if (n < 0) { ctl_toast(true, "Could not read that file - the settings stay as they are"); return; }
+	char bak[400];
+	if (backup_now("restore", bak, sizeof bak)) { ctl_toast(true, "Could not write the backup file - the settings stay as they are"); return; }
+	settings_defaults(&SET); settings_load(rst.e[i].path);
+	ctl_apply_axis_config(); settings_save(C.cfg_path);
+	U.view.iso = SET.view_iso == 1; U.view.saver = SET.view_iso == 2;
+	const char *base = strrchr(bak, '/');
+	ctl_toast(false, "%d settings restored%s. Before: %.70s", n, axis ? " - axis settings changed: HOME AGAIN" : "", base ? base + 1 : bak);
+	C.msg_ms = 20000;
+	rst.on = false;
+}
+
+static void rst_render(fb_t *fb, int vx, int top, int vw, int h)
+{
+	gfx_panel(fb, vx, top, vw, h, true);
+	gfx_text(fb, &font_12, vx + 10, top + 6, COL_DIM, "RESTORE SETTINGS  ·  Y± PICK  ·  ENTER RESTORES IT (ASKS FIRST)  ·  CANCEL / F5 BACK");
+	for (int i = 0; i < rst.n; i++) {
+		int y = top + 34 + i * 30;
+		char w[64], d[48];
+		rst_when(i, w, sizeof w);
+		if (i == rst.cur) { gfx_hgrad(fb, vx + 2, y - 5, vw - 4, 28, RGB(0x1f, 0x5a, 0x86), COL_PANE2); gfx_fill(fb, vx + 2, y - 5, 3, 28, COL_CYAN); }
+		gfx_text(fb, &font_16, vx + 12, y, COL_TXT, w);
+		gfx_text(fb, &font_14, vx + 190, y + 1, COL_DIM, rst_kind(i));
+		if (rst.e[i].diff) snprintf(d, sizeof d, "%d setting%s differ%s", rst.e[i].diff, rst.e[i].diff == 1 ? "" : "s", rst.e[i].diff == 1 ? "s" : "");
+		else snprintf(d, sizeof d, "same as now");
+		gfx_text_r(fb, &font_14, vx + vw - 12, y + 1, rst.e[i].diff ? (rst.e[i].axis ? COL_AMBER : COL_TXT) : COL_DIM2, d);
+	}
+	gfx_text_fit(fb, &font_12, vx + 12, top + h - 44, vw - 24, COL_DIM, "Amber: axis settings differ (steps per mm, outputs, limits ...) - the machine must be homed again after that restore.");
+	gfx_text_fit(fb, &font_12, vx + 12, top + h - 24, vw - 24, COL_DIM2, "The settings as they are now are saved first, next to the settings file. A setting the file does not have takes its default.");
+}
+
+static void set_body(fb_t *fb)
 {
 	int top = BODY_Y + ui_banner_h() + 8, bot = SCR_H - SK_H - 8, h = bot - top;
 	int x = 8, w = 220;
@@ -301,13 +443,22 @@ void set_render(fb_t *fb)
 		wrap(fb, &font_12, vx + 12, bot - 60, vw - 24, 16, SET.api ? COL_DIM : COL_AMBER, SET.api
 			? "Reading (status, offsets, tools, programs) and Pause / Stop are always allowed. These switches can only be changed here, never over the API."
 			: "The API is OFF: nothing on the network can read or control this machine. Switch it on above, then pick what it may do.", 2);
-	gfx_text_fit(fb, &font_12, vx + 12, bot - 24, vw - 24, COL_DIM2, "Changes apply at once and are saved. Shift + F4: ALL settings back to the factory defaults (it asks twice).");
-	if (set_asking()) ask_box(fb, top, h);              /* over everything */
+	gfx_text_fit(fb, &font_12, vx + 12, bot - 24, vw - 24, COL_DIM2, "Changes apply at once and are saved. Shift + F4: factory defaults (asks twice). Shift + F5: restore a backup.");
+}
+
+void set_render(fb_t *fb)
+{
+	int top = BODY_Y + ui_banner_h() + 8, bot = SCR_H - SK_H - 8, h = bot - top;
+	int vx = 8 + 220 + 8, vw = CONTENT_W - vx - 8;
+	set_body(fb);
+	if (rst.on) rst_render(fb, vx, top, vw, h);         /* the list of backups, over the values */
+	if (set_asking()) ask_box(fb, top, h);              /* over everything, in every group */
 }
 
 void set_sk(sk_t sk[7])
 {
 	if (set_asking()) return;                           /* the question: no soft key does anything */
+	if (rst.on) { sk[4] = (sk_t){ "Restore", "F5 = back", 0, 1 }; return; }
 	sk[0] = (sk_t){ "Save", "", 0, save_why() ? SK_OFF : 0 };
 	/* Edit: nothing to edit in the category list, on a value that is not used, or on a machine
 	 * setting while the machine is not idle */
@@ -322,6 +473,7 @@ void set_sk(sk_t sk[7])
 	sk[3] = (sk_t){ "Export", "to USB" };
 	if (U.shift) sk[3] = (sk_t){ "Factory", "reset ALL (asks)", 0, defaults_why() ? SK_OFF : 0 };
 	sk[4] = (sk_t){ "Hint", show_hint ? "hide" : "show", 0, show_hint };
+	if (U.shift) sk[4] = (sk_t){ "Restore", "a backup (asks)", 0, defaults_why() ? SK_OFF : 0 };
 	sk[5] = (sk_t){ "I/O", "live overview" };
 }
 
@@ -349,6 +501,28 @@ void set_key(pkey_t k, bool sh)
 		ctl_save(); ctl_toast(false, "Settings saved"); return;
 	}
 	if (k == K_F6) { inl.on = false; ui_goto(SCR_IO); return; }
+	if (rst.on) {                                       /* the list of backups */
+		if (k == K_YP) rst.cur = CLAMP(rst.cur - 1, 0, rst.n - 1);
+		else if (k == K_YM) rst.cur = CLAMP(rst.cur + 1, 0, rst.n - 1);
+		else if ((k == K_ENTER || k == K_SEL) && rst.cur < rst.n) {
+			char t[120], l1[120], w[64];
+			rst_when(rst.cur, w, sizeof w);
+			snprintf(t, sizeof t, "Restore the settings of %s?", w);
+			snprintf(l1, sizeof l1, "%d setting%s change%s%s", rst.e[rst.cur].diff, rst.e[rst.cur].diff == 1 ? "" : "s", rst.e[rst.cur].diff == 1 ? "s" : "",
+				rst.e[rst.cur].axis ? " - axis settings too: home again afterwards" : "");
+			ui_ask(t, l1, "The settings as they are now are saved first, in a dated file next to the settings file.", restore_yes, rst.cur);
+		} else rst.on = false;
+		return;
+	}
+	if (sh && k == K_F5) {                              /* Restore: the backups there are */
+		if (defaults_why()) { ctl_toast(true, "%s", defaults_why()); return; }
+		inl.on = false;
+		rst_scan();
+		if (!rst.n) { ctl_toast(true, "No settings backup found (none next to the settings file, none on a USB stick)"); return; }
+		rst.on = true; rst.cur = 0;
+		C.msg[0] = 0;                                   /* a message would lie over the list's last lines */
+		return;
+	}
 	if (k == K_F5) { show_hint = !show_hint; return; }
 	if (k == K_F2) return;                              /* nothing: it was Defaults, on the Pause key */
 	if (sh && k == K_F4) {                              /* factory defaults: asks, see above */

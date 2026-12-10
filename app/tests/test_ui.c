@@ -3,6 +3,8 @@
 #include <stdlib.h>
 #include <string.h>
 #include <sys/stat.h>
+#include <glob.h>
+#include <utime.h>
 #include "t.h"
 #include "ui/ui.h"
 #include "core/macro.h"
@@ -642,7 +644,7 @@ void test_ui(void)
 			CHECK(!strcmp(ui_sk_shown[4].label, "Goto line") && ui_sk_shown[4].on != SK_OFF);
 			CHECK(!strcmp(ui_sk_shown[5].label, "Coolant") && (ui_sk_shown[5].on == SK_OFF) == !SET.out_flood);
 			U.screen = SCR_SETTINGS; ui_render(&fb);            /* a page without second functions: only F7 changes */
-			CHECK(ui_sk_alt == 0x48);                           /* and F4: the factory reset */
+			CHECK(ui_sk_alt == 0x58);                           /* and F4, F5: the factory reset, the restore */
 			U.screen = SCR_JOG; ui_render(&fb);                 /* Jog: Home and Drives stay what they are */
 			CHECK(!(ui_sk_alt & 1) && !(ui_sk_alt & 4) && (ui_sk_alt & 2) && (ui_sk_alt & 0x20));
 			/* Jog: F5 walks through the work offsets, the same way with Shift (so the key is not
@@ -1103,6 +1105,74 @@ void test_ui(void)
 				if (nm) remove(nm + 8);
 			}
 			memcpy(&SET, &keep, sizeof SET); settings_save(C.cfg_path); ctl_apply_axis_config();
+
+			/* Restore (Shift + F5): the dated backups next to the settings file, newest first, with
+			 * how many settings differ. Enter asks once; yes saves the current settings first, then
+			 * loads the file over the defaults */
+			{
+				glob_t g;
+				char pat[300], b1[300], b2[300], b3[300];
+				snprintf(pat, sizeof pat, "%s.before-*", C.cfg_path);
+				if (!glob(pat, 0, NULL, &g)) { for (size_t i = 0; i < g.gl_pathc; i++) remove(g.gl_pathv[i]); globfree(&g); }
+				/* the fixture sets values a settings file cannot hold (they are limited on load):
+				 * start from settings as a file gives them, so that only what the test changes differs */
+				settings_save("t_norm.cfg"); settings_defaults(&SET); settings_load("t_norm.cfg"); remove("t_norm.cfg");
+				U.screen = SCR_SETTINGS; U.pane[SCR_SETTINGS] = 1; U.item = 0;
+				C.msg[0] = 0; U.shift = true; ui_key(K_F5);
+				CHECK(strstr(C.msg, "No settings backup found"));
+				snprintf(b1, sizeof b1, "%s.before-defaults-20260101-000000", C.cfg_path);
+				snprintf(b2, sizeof b2, "%s.before-restore-20260102-000000", C.cfg_path);
+				snprintf(b3, sizeof b3, "%s.before-defaults-20260103-000000", C.cfg_path);
+				double st0 = SET.ax[0].steps_per_mm, js0 = SET.jog_speed;
+				SET.ax[0].steps_per_mm = st0 + 100; SET.jog_speed = js0 + 1; settings_save(b1);   /* oldest: 2 differ, an axis one */
+				SET.ax[0].steps_per_mm = st0; settings_save(b2);                                  /* 1 differs */
+				SET.jog_speed = js0;
+				{ FILE *f = fopen(b3, "w"); if (f) { fprintf(f, "jog.speed=7\nno.such.key=3\n"); fclose(f); } }   /* newest: one key only */
+				struct utimbuf u1 = { 1000000, 1000000 }, u2 = { 2000000, 2000000 }, u3 = { 3000000, 3000000 };
+				utime(b1, &u1); utime(b2, &u2); utime(b3, &u3);
+				static settings_t now;
+				memcpy(&now, &SET, sizeof SET);
+				U.shift = true; ui_render(&fb);
+				CHECK(!strcmp(ui_sk_shown[4].label, "Restore") && ui_sk_shown[4].on != SK_OFF && (ui_sk_alt & 0x10));
+				ui_key(K_F5);
+				ui_render(&fb); snap("20a_settings_restore_list");
+				CHECK(!ui_sk_shown[0].label && !ui_sk_shown[3].label && !strcmp(ui_sk_shown[4].label, "Restore") && ui_sk_shown[4].on == 1);
+				ui_key(K_YM);                                   /* the second: saved before a restore, 1 differs */
+				ui_key(K_ENTER);
+				CHECK(ui_asking() && !memcmp(&now, &SET, sizeof SET));
+				ui_render(&fb); snap("20b_settings_restore_ask");
+				ui_key(K_F1);                                   /* no */
+				CHECK(!ui_asking() && !memcmp(&now, &SET, sizeof SET) && strstr(C.msg, "Nothing changed"));
+				ui_key(K_ENTER); ui_key(K_ENTER);               /* yes */
+				CHECK(SET.jog_speed == js0 + 1 && SET.ax[0].steps_per_mm == st0);
+				CHECK(strstr(C.msg, "1 settings restored") && !strstr(C.msg, "HOME AGAIN") && strstr(C.msg, "before-restore-"));
+				{
+					const char *nm = strstr(C.msg, "Before: ");   /* the settings from before are in that file */
+					char line[128]; bool had = false;
+					FILE *bf = nm ? fopen(nm + 8, "r") : NULL;
+					CHECK(bf != NULL);
+					char want[64]; snprintf(want, sizeof want, "jog.speed=%.6g", js0);
+					while (bf && fgets(line, sizeof line, bf)) had = had || !strncmp(line, want, strlen(want));
+					if (bf) fclose(bf);
+					CHECK(had);
+				}
+				U.shift = true; ui_key(K_F5);                   /* the oldest (now the last of four): the axis one */
+				for (int i = 0; i < 6; i++) ui_key(K_YM);
+				ui_key(K_ENTER); ui_key(K_ENTER);
+				CHECK(SET.ax[0].steps_per_mm == st0 + 100 && strstr(C.msg, "HOME AGAIN"));
+				/* a file with one key and an unknown one: everything else takes its default */
+				fx_run(1500);
+				utime(b3, &(struct utimbuf){ 4000000000u, 4000000000u });   /* the newest again */
+				U.shift = true; ui_key(K_F5); ui_key(K_ENTER); ui_key(K_ENTER);
+				CHECK(SET.jog_speed == 7 && SET.ax[0].steps_per_mm == 2000 && strstr(C.msg, "settings restored"));
+				/* the list closes with F5, Cancel, and the screen */
+				static settings_t then;
+				memcpy(&then, &SET, sizeof SET);
+				U.shift = true; ui_key(K_F5); ui_key(K_F5); ui_key(K_ENTER); U.ed.on = false; ui_key(K_CANCEL);
+				CHECK(!ui_asking() && !memcmp(&then, &SET, sizeof SET));
+				if (!glob(pat, 0, NULL, &g)) { CHECK(g.gl_pathc >= 4);   /* b1-b3 and the backups (two in one second share a name) */ for (size_t i = 0; i < g.gl_pathc; i++) remove(g.gl_pathv[i]); globfree(&g); }
+				memcpy(&SET, &keep, sizeof SET); settings_save(C.cfg_path); ctl_apply_axis_config();
+			}
 			U.pane[SCR_SETTINGS] = sp0; U.screen = SCR_RUN; C.msg[0] = 0; C.msg_ms = 0;
 
 			/* the walk: idle, running, on hold. And F1 on Settings is Save in each of them -
@@ -1122,6 +1192,10 @@ void test_ui(void)
 			U.shift = true; ui_render(&fb);
 			CHECK(!strcmp(ui_sk_shown[3].label, "Factory") && ui_sk_shown[3].on == SK_OFF);
 			ui_key(K_F4); CHECK(!set_asking() && strstr(C.msg, "only while the machine is idle"));
+			U.shift = true; ui_render(&fb);
+			CHECK(!strcmp(ui_sk_shown[4].label, "Restore") && ui_sk_shown[4].on == SK_OFF);
+			C.msg[0] = 0; ui_key(K_F5); ui_render(&fb);
+			CHECK(strstr(C.msg, "only while the machine is idle") && !strcmp(ui_sk_shown[4].label, "Hint"));
 			ui_key(K_F2);                                       /* Pause, from the Settings screen */
 			for (int i = 0; i < 300 && C.m != M_HOLD; i++) fx_run(10);
 			fx_run(300); ui_render(&fb);
