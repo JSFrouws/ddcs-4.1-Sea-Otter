@@ -1001,26 +1001,63 @@ void test_ui(void)
 			CHECK(!memcmp(&mine, &SET, sizeof SET) && !set_asking());
 			U.shift = true; ui_render(&fb);
 			CHECK(!strcmp(ui_sk_shown[3].label, "Factory") && ui_sk_shown[3].on != SK_OFF && (ui_sk_alt & 8));
-			ui_key(K_F4);                                       /* Shift + F4: the question */
-			CHECK(set_asking() && !memcmp(&mine, &SET, sizeof SET));
+			/* three presses of three keys: Shift + F4 "Are you sure?", Enter "Are you really sure?",
+			 * then (after its first second) Modify. Anything else at either box is "no" */
+			ui_key(K_F4);
+			CHECK(set_ask_step() == 1 && !memcmp(&mine, &SET, sizeof SET));
 			ui_render(&fb); snap("17a_settings_factory_ask");
 			for (int i = 0; i < 6; i++) CHECK(!ui_sk_shown[i].label);
 			ui_key(K_F2);                                       /* any key but Enter: no */
 			CHECK(!set_asking() && !memcmp(&mine, &SET, sizeof SET) && strstr(C.msg, "Nothing reset"));
-			static const pkey_t NO[] = { K_F1, K_F3, K_F4, K_CANCEL, K_SHIFT, K_XP, K_MODE, K_F7 };
-			for (size_t i = 0; i < ARRAY_LEN(NO); i++) {
+			static const pkey_t NO1[] = { K_F1, K_F3, K_F4, K_CANCEL, K_SHIFT, K_XP, K_MODE, K_F7, K_MOD, K_SEL, K_TAB };
+			for (size_t i = 0; i < ARRAY_LEN(NO1); i++) {
 				U.screen = SCR_SETTINGS; U.shift = true; ui_key(K_F4);
-				CHECK(set_asking());
-				C.msg[0] = 0; ui_key(NO[i]);
+				CHECK(set_ask_step() == 1);
+				C.msg[0] = 0; ui_key(NO1[i]);
 				CHECK(!set_asking() && U.screen == SCR_SETTINGS && !U.pagesel && !memcmp(&mine, &SET, sizeof SET) && strstr(C.msg, "Nothing reset"));
 			}
-			U.shift = true; ui_key(K_F4);                       /* the question goes with the screen */
+			static const pkey_t NO2[] = { K_F1, K_F2, K_F3, K_F4, K_ENTER, K_CANCEL, K_SHIFT, K_XP, K_MODE, K_F7, K_SEL, K_TAB };
+			for (size_t i = 0; i < ARRAY_LEN(NO2); i++) {
+				U.screen = SCR_SETTINGS; U.shift = true; ui_key(K_F4); ui_key(K_ENTER);
+				CHECK(set_ask_step() == 2);
+				fx_run(1100);
+				if (i == 0) { ui_render(&fb); snap("17c_settings_factory_ask2"); for (int j = 0; j < 6; j++) CHECK(!ui_sk_shown[j].label); }
+				C.msg[0] = 0; ui_key(NO2[i]);
+				CHECK(!set_asking() && U.screen == SCR_SETTINGS && !U.pagesel && !memcmp(&mine, &SET, sizeof SET) && strstr(C.msg, "Nothing reset"));
+			}
+			/* the second box is deaf for its first second: Enter bouncing, or Modify at once, does
+			 * nothing - not even "no" */
+			U.shift = true; ui_key(K_F4); ui_key(K_ENTER); ui_key(K_ENTER); ui_key(K_MOD); ui_key(K_MOD);
+			CHECK(set_ask_step() == 2 && !memcmp(&mine, &SET, sizeof SET));
+			fx_run(1100); ui_key(K_CANCEL);
+			CHECK(!set_asking() && !memcmp(&mine, &SET, sizeof SET));
+			/* hammering one key never resets: Shift + F4 three times, F4, Enter, Modify three times */
+			U.pane[SCR_SETTINGS] = 0;
+			for (int i = 0; i < 3; i++) { ui_key(K_SHIFT); ui_key(K_F4); fx_run(1100); }
+			CHECK(!memcmp(&mine, &SET, sizeof SET));
+			ui_key(K_CANCEL); U.shift = false;
+			CHECK(!set_asking());
+			for (int i = 0; i < 3; i++) { ui_key(K_F4); fx_run(1100); }
+			CHECK(!set_asking() && !memcmp(&mine, &SET, sizeof SET));
+			U.pane[SCR_SETTINGS] = 0;
+			for (int i = 0; i < 3; i++) { ui_key(K_ENTER); fx_run(1100); U.ed.on = false; ui_key(K_CANCEL); U.pane[SCR_SETTINGS] = 0; }
+			CHECK(!set_asking() && SET.ax[0].steps_per_mm == 400);
+			for (int i = 0; i < 3; i++) { ui_key(K_MOD); fx_run(1100); U.ed.on = false; ui_key(K_CANCEL); U.pane[SCR_SETTINGS] = 0; }
+			CHECK(!set_asking() && SET.ax[0].steps_per_mm == 400);
+			memcpy(&SET, &mine, sizeof SET);
+			U.shift = true; ui_key(K_F4);                       /* a box goes with the screen */
 			U.screen = SCR_RUN; ui_render(&fb); U.screen = SCR_SETTINGS; U.pane[SCR_SETTINGS] = 0;
 			CHECK(!set_asking());
-			ui_key(K_ENTER);                                    /* Enter alone resets nothing */
+			U.shift = true; ui_key(K_F4); ui_key(K_ENTER);      /* ... and after 30 s */
+			fx_run(31000); ui_render(&fb);
+			CHECK(!set_asking());
+			ui_key(K_MOD); U.ed.on = false; ui_key(K_CANCEL); U.pane[SCR_SETTINGS] = 0;
 			CHECK(SET.ax[0].steps_per_mm == 400);
-			U.item = 0; U.shift = true; ui_key(K_F4); CHECK(set_asking());
-			ui_key(K_ENTER);                                    /* yes */
+			memcpy(&SET, &mine, sizeof SET);
+			U.item = 0; U.shift = true; ui_key(K_F4); CHECK(set_ask_step() == 1);
+			ui_key(K_ENTER); CHECK(set_ask_step() == 2);
+			fx_run(1100);
+			ui_key(K_MOD);                                      /* yes */
 			CHECK(!set_asking() && SET.ax[0].steps_per_mm == 2000 && strstr(C.msg, "before-defaults-"));
 			{
 				const char *nm = strstr(C.msg, "kept in ");     /* the old settings are in that file */

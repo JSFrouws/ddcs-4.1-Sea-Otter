@@ -110,6 +110,7 @@ void work_render(fb_t *fb); void work_key(pkey_t k, bool sh); void work_sk(sk_t 
 void tools_render(fb_t *fb); void tools_key(pkey_t k, bool sh); void tools_sk(sk_t sk[7]);
 void set_render(fb_t *fb);  void set_key(pkey_t k, bool sh);  void set_sk(sk_t sk[7]);
 bool set_asking(void);        /* Settings: "reset ALL settings?" is on the screen */
+int set_ask_step(void);       /* ... 1 "Are you sure?", 2 "Are you really sure?", 0 neither */
 bool set_ask_key(pkey_t k);   /* ... and takes every key: Enter = yes, anything else = no */
 void macros_render(fb_t *fb); void macros_key(pkey_t k, bool sh); void macros_sk(sk_t sk[7]);
 void io_render(fb_t *fb);    void io_key(pkey_t k, bool sh);    void io_sk(sk_t sk[7]);

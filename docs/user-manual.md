@@ -708,14 +708,27 @@ the pendant alone can do everything.
   Start: to continue a paused program go back to the Run screen (Mode).
 - **F2 does nothing** on this screen while nothing moves (it is Pause while something does).
 - **F4** exports the settings to a USB stick, as `seaotter-settings.cfg`.
-- **Factory defaults: Shift + F4**, only while the machine is idle. It resets **every**
-  setting (steps per mm, axis outputs, limits, homing, inputs, spindle, network), so the
-  machine has to be set up again afterwards. A box asks first: **Enter** = yes, Cancel or any
-  other key = no, and it goes away by itself after 30 s or when the screen is left. Before
-  anything is reset, the settings as they are go into a file next to the settings file,
-  named after it with `.before-defaults-` and the date and time; the message names it. To go
-  back, copy that file over the settings file (network share or SSH) and restart. There is no
-  reset of a single setting; a single value is changed by editing it.
+- **Factory defaults** take three presses of three different keys, only while the machine is
+  idle:
+  1. **Shift + F4** opens an amber box, *Are you sure?* It lists what is reset: the axes
+     (steps per mm, speeds, accelerations, jerk, drive outputs and directions), homing and
+     limits (limit, home and E-stop inputs and their levels, soft limits and travel), spindle
+     and outputs, tool change and tool setter, probe, macro positions, G-code and path
+     options, the API switches and port, pendant, display and jog preferences. It does
+     **not** touch the work offsets, the tool table, the loaded program, the macros or their
+     keys.
+  2. **Enter** there opens a red box, *Are you really sure?* It says what follows: the machine
+     moves wrongly until it is set up again (wrong distance or direction, a limit switch or
+     the E-stop possibly not seen). For its first second this box ignores every key.
+  3. **Modify** there resets everything.
+
+  Any other key at either box answers *Nothing reset*. A box goes away by itself after 30 s,
+  when the screen is left or when the machine is no longer idle, and while one is up no soft
+  key does anything. Before anything is reset, the settings as they are go into a file next
+  to the settings file, named after it with `.before-defaults-` and the date and time; the
+  message names it, and if that file cannot be written nothing is reset. To go back, copy
+  that file over the settings file (network share or SSH) and restart. There is no reset of a
+  single setting; a single value is changed by editing it.
 
 Useful ones: *Display › Default toolpath view* (2D / ISO / G-code view) ·
 *G-code* (§ 10: G4 P in seconds or ms, G43 tool length, G41/G42, block delete) ·

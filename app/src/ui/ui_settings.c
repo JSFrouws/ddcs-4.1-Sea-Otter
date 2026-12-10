@@ -47,11 +47,16 @@ static bool show_hint;                             /* F5: the hint for the focus
 /* ---- factory defaults ----
  * Owner 2026-12-10: F2 here was "Defaults" and reset EVERY setting on one press, on the key
  * that is Pause everywhere else (steps/mm, outputs, limits, E-stop input: all gone, homing
- * then stalled an axis). Now: Shift + F4, only while the machine is idle, then a question
- * that takes every key (Enter = yes, anything else = no), and the settings as they were go
- * into a dated file next to the settings file first. */
-static uint64_t def_ask;                           /* the question is up since (0 = not) */
+ * then stalled an axis). Now three deliberate presses of three different keys, only while
+ * the machine is idle: Shift + F4 asks "Are you sure?", Enter there asks "Are you really
+ * sure?", Modify there resets. Each box takes every key and anything else is "no". The
+ * second box ignores all keys for its first second, so a bouncing or hammered key neither
+ * confirms nor has to be pressed again. The settings as they were go into a dated file next
+ * to the settings file first. */
+static uint64_t def_ask;                           /* the box is up since (0 = none) */
+static int def_step;                               /* 1 "Are you sure?", 2 "Are you really sure?" */
 #define DEF_ASK_MS 30000
+#define DEF_LOCK_MS 1000                           /* the second box: no key counts before this */
 
 static const char *defaults_why(void)
 {
@@ -63,8 +68,11 @@ static const char *defaults_why(void)
 bool set_asking(void)
 {
 	if (def_ask && (U.screen != SCR_SETTINGS || now_ms() - def_ask > DEF_ASK_MS || defaults_why())) def_ask = 0;
+	if (!def_ask) def_step = 0;
 	return def_ask != 0;
 }
+
+int set_ask_step(void) { return set_asking() ? def_step : 0; }
 
 static void defaults_now(void)
 {
@@ -86,8 +94,12 @@ static void defaults_now(void)
 bool set_ask_key(pkey_t k)
 {
 	if (!set_asking()) return false;
-	def_ask = 0; U.shift = false; U.dirty = true;
-	if (k == K_ENTER) defaults_now();
+	U.shift = false; U.dirty = true;
+	if (def_step == 2 && now_ms() - def_ask < DEF_LOCK_MS) return true;   /* too soon to be meant */
+	if (def_step == 1 && k == K_ENTER) { def_step = 2; def_ask = now_ms(); return true; }
+	bool yes = def_step == 2 && k == K_MOD;
+	def_ask = 0; def_step = 0;
+	if (yes) defaults_now();
 	else ctl_toast(false, "Nothing reset - the settings stay as they are");
 	return true;
 }
@@ -156,6 +168,54 @@ static int group_items(const setting_desc_t **out, int max)
 	for (int i = 0; i < NSETTINGS && n < max; i++)
 		if (!strcmp(SETTINGS[i].group, SETTING_GROUPS[U.grp]) && !(hide && inapplicable(&SETTINGS[i]))) out[n++] = &SETTINGS[i];
 	return n;
+}
+
+/* the two boxes. They list what the reset touches, group by group as the settings table has
+ * them, what it leaves alone (the work data file, the program, the macro files and keys), and
+ * where the old settings go */
+static void ask_box(fb_t *fb, int top, int h)
+{
+	bool two = def_step == 2;
+	int bw = two ? 800 : 760, bh = two ? 300 : 356, bx = (CONTENT_W - bw) / 2, by = top + (h - bh) / 2;
+	uint16_t edge = two ? COL_RED : COL_AMBER;
+	gfx_fill(fb, bx, by, bw, bh, two ? RGB(0x4a, 0x10, 0x14) : RGB(0x3a, 0x2c, 0x10));
+	for (int i = 0; i < (two ? 5 : 2); i++) gfx_rect(fb, bx + i, by + i, bw - 2 * i, bh - 2 * i, edge);
+	const char *base = strrchr(C.cfg_path, '/');
+	base = base ? base + 1 : C.cfg_path;
+	char bk[160];
+	int x = bx + 24, w = bw - 48, y = by + 16;
+	if (!two) {
+		gfx_text_c(fb, &font_28, bx + bw / 2, y, COL_AMBER, "Are you sure?");
+		y += 46;
+		gfx_text(fb, &font_16, x, y, COL_TXT, "This resets ALL settings to the factory defaults:");
+		y += 28;
+		static const char *const WHAT[] = {
+			"·  Axes: steps per mm, speeds, accelerations, jerk, drive outputs and directions of X Y Z A",
+			"·  Homing & limits: limit, home and E-stop inputs and their levels, soft limits and travel, homing",
+			"·  Spindle & outputs, Tool change and tool setter, Probe (input, feeds), Macro positions",
+			"·  G-code and path options, API switches and port, Pendant, Display and Jog preferences" };
+		for (size_t i = 0; i < ARRAY_LEN(WHAT); i++, y += 22) gfx_text_fit(fb, &font_14, x, y, w, COL_TXT, WHAT[i]);
+		y += 10;
+		gfx_text_fit(fb, &font_14, x, y, w, COL_GREEN, "Not touched: work offsets G54-G59, the tool table, the loaded program, the macros and their keys.");
+		y += 26;
+		snprintf(bk, sizeof bk, "The settings as they are now are saved first, as  %.60s.before-defaults-<date>-<time>", base);
+		gfx_text_fit(fb, &font_14, x, y, w, COL_DIM, bk);
+		gfx_text_c(fb, &font_16, bx + bw / 2, by + bh - 40, COL_TXT, "ENTER = go on (it asks once more)   ·   any other key = no");
+		return;
+	}
+	gfx_text_c(fb, &font_28, bx + bw / 2, y, COL_RED, "Are you really sure?");
+	y += 50;
+	gfx_text_c(fb, &font_20, bx + bw / 2, y, COL_TXT, "The machine will move WRONGLY until it is set up again.");
+	y += 40;
+	static const char *const WHY[] = {
+		"Steps per mm, directions, drive outputs and the limit, home, probe and E-stop inputs go back to",
+		"built-in values that are not this machine's: an axis can move the wrong distance or the wrong way,",
+		"and a limit switch or the E-stop may not be seen. Set up every group again, then home, before any move." };
+	for (size_t i = 0; i < ARRAY_LEN(WHY); i++, y += 22) gfx_text_c(fb, &font_14, bx + bw / 2, y, COL_TXT, WHY[i]);
+	y += 12;
+	snprintf(bk, sizeof bk, "Kept: work offsets, tools, program, macros. Old settings: %.50s.before-defaults-<date>-<time>", base);
+	gfx_text_c(fb, &font_14, bx + bw / 2, y, COL_DIM, bk);
+	gfx_text_c(fb, &font_16, bx + bw / 2, by + bh - 44, COL_TXT, "MODIFY = yes, reset EVERYTHING now   ·   any other key = no");
 }
 
 void set_render(fb_t *fb)
@@ -241,17 +301,8 @@ void set_render(fb_t *fb)
 		wrap(fb, &font_12, vx + 12, bot - 60, vw - 24, 16, SET.api ? COL_DIM : COL_AMBER, SET.api
 			? "Reading (status, offsets, tools, programs) and Pause / Stop are always allowed. These switches can only be changed here, never over the API."
 			: "The API is OFF: nothing on the network can read or control this machine. Switch it on above, then pick what it may do.", 2);
-	gfx_text_fit(fb, &font_12, vx + 12, bot - 24, vw - 24, COL_DIM2, "Changes apply at once and are saved. Shift + F4 resets ALL settings to the factory defaults (it asks first).");
-	if (set_asking()) {                                 /* over everything: what Enter will do */
-		int bw = 640, bh = 190, bx = (CONTENT_W - bw) / 2, by = top + (h - bh) / 2;
-		gfx_fill(fb, bx, by, bw, bh, RGB(0x3a, 0x2c, 0x10));
-		gfx_rect(fb, bx, by, bw, bh, COL_AMBER); gfx_rect(fb, bx + 1, by + 1, bw - 2, bh - 2, COL_AMBER);
-		gfx_text_c(fb, &font_20, bx + bw / 2, by + 16, COL_AMBER, "Reset ALL settings to the factory defaults?");
-		gfx_text_c(fb, &font_14, bx + bw / 2, by + 56, COL_TXT, "Every group: steps per mm, speeds, axis outputs, limits, homing, inputs, spindle, network.");
-		gfx_text_c(fb, &font_14, bx + bw / 2, by + 78, COL_TXT, "The machine will not move correctly until they are set up again.");
-		gfx_text_c(fb, &font_14, bx + bw / 2, by + 104, COL_DIM, "The settings as they are now are kept in a dated file next to the settings file.");
-		gfx_text_c(fb, &font_16, bx + bw / 2, by + 146, COL_TXT, "ENTER = yes, reset everything   ·   CANCEL or any other key = no");
-	}
+	gfx_text_fit(fb, &font_12, vx + 12, bot - 24, vw - 24, COL_DIM2, "Changes apply at once and are saved. Shift + F4: ALL settings back to the factory defaults (it asks twice).");
+	if (set_asking()) ask_box(fb, top, h);              /* over everything */
 }
 
 void set_sk(sk_t sk[7])
@@ -303,7 +354,7 @@ void set_key(pkey_t k, bool sh)
 	if (sh && k == K_F4) {                              /* factory defaults: asks, see above */
 		if (defaults_why()) { ctl_toast(true, "%s", defaults_why()); return; }
 		inl.on = false;
-		def_ask = now_ms();
+		def_ask = now_ms(); def_step = 1;
 		return;
 	}
 	if (k == K_F4) {
