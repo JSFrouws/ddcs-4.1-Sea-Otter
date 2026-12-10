@@ -281,11 +281,13 @@ start the key is greyed out and a press says why.
   Enter and Cancel only switch this; they never change the resume point. On **Pause** the
   pane always browses, its cursor on the line the run stopped on.
 - **Browsing survives Pause and Start**: if the Program pane has the focus and its cursor
-  is on another line than the one the run starts or continues from, Start leaves you there,
-  still browsing on that line: after a Pause while browsing, after moving the cursor during
-  the pause, and on a fresh start too. **Cancel** goes back to the running line. With the
-  cursor on the line the run continues from (you did not move it, or you picked that line as
-  the resume point), Start puts the focus back on the toolpath and the listing follows.
+  is on another line than the one the paused run stands on, Start leaves you there, still
+  browsing on that line: after a Pause while browsing, or after moving the cursor during the
+  pause. **Cancel** goes back to the running line. With the cursor on the line the run
+  continues from (you did not move it), Start puts the focus back on the toolpath and the
+  listing follows.
+- **A fresh Start** (not from a pause) always puts the focus on the toolpath, and the listing
+  follows, wherever the cursor was.
 - **Pendant in the Program pane**: while it browses (also on Pause), dead-man held + switch
   OFF + wheel scrolls the listing (X1 / X10 / X100 = 1 / 10 / 100 lines a click) and changes
   no override. While it follows, the wheel sets the overrides as on the toolpath pane.

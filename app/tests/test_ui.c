@@ -851,13 +851,13 @@ void test_ui(void)
 			CHECK(C.m == M_IDLE);
 			C.resume_line = -1; C.work_done = -1;
 
-			/* a fresh start with the Program pane's cursor on another line than the start: it
-			 * stays, browsing; with the cursor on the picked resume line it goes to the toolpath */
+			/* a fresh start always goes to the toolpath, following - also with the Program pane's
+			 * cursor on another line (owner 2026-12-10); only a Start from Hold may stay browsing */
 			act(C_LOAD, &ld, SRC_PANEL);
 			U.pane[SCR_RUN] = 1; U.prog_line = 40;
 			ui_render(&fb);
 			ui_key(K_F1);
-			CHECK(C.m == M_RUN && ui_pane() == 1 && U.run_nav && U.prog_line == 40);
+			CHECK(C.m == M_RUN && ui_pane() == 0 && !U.run_nav && run_following());
 			ui_key(K_F2); fx_run(300); ui_key(K_F2);
 			CHECK(C.m == M_IDLE);
 			fx_until_idle(5000);

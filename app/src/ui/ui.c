@@ -164,7 +164,9 @@ static void run_follow(void)
 		held = cl;
 	}
 	if (m == M_RUN && last != M_RUN) {
-		int from = last == M_HOLD ? held : last == M_TOOL ? -1 : C.run_from;
+		/* only a Start that continues from Hold may stay browsing (the cursor on another line
+		 * than the one it stands on); a fresh Start always shows the toolpath (owner 2026-12-10) */
+		int from = last == M_HOLD ? held : -1;
 		bool browsing = U.pane[SCR_RUN] % 3 == 1 && !C.macro_on && n > 0 && from >= 0 && U.prog_line != from;
 		if (browsing) U.run_nav = true;
 		else { U.pane[SCR_RUN] = 0; U.rjmode = 0; U.run_nav = false; }
