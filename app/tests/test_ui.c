@@ -683,11 +683,14 @@ void test_ui(void)
 			 * file does not load, the WCS menu does not open - all greyed out, all still say why */
 			U.screen = SCR_WORK; U.pane[SCR_WORK] = 0; ui_render(&fb); snap("16a_work_running");
 			CHECK(!strcmp(ui_sk_shown[3].label, "In job") && ui_sk_shown[3].on == SK_OFF);
-			CHECK(!strcmp(ui_sk_shown[4].label, "Clear") && ui_sk_shown[4].on == SK_OFF);
+			CHECK(!ui_sk_shown[4].label);                       /* Clear is on the Shift layer */
 			CHECK(!strcmp(ui_sk_shown[5].label, "Probe") && ui_sk_shown[5].on != SK_OFF);
-			C.msg[0] = 0; ui_key(K_F5); CHECK(strstr(C.msg, "Program running"));
+			C.msg[0] = 0; ui_key(K_F4); CHECK(strstr(C.msg, "Program running"));
 			U.shift = true; ui_render(&fb);
 			CHECK(!strcmp(ui_sk_shown[3].label, "Job") && ui_sk_shown[3].on == SK_OFF);
+			CHECK(!strcmp(ui_sk_shown[4].label, "Clear") && ui_sk_shown[4].on == SK_OFF && !strcmp(ui_sk_shown[1].label, "Pause"));
+			C.msg[0] = 0; ui_key(K_F5); CHECK(!ui_asking() && strstr(C.msg, "Program running"));
+			U.shift = true;
 			U.shift = false;
 			U.screen = SCR_RUN; U.pane[SCR_RUN] = 0;
 			C.msg[0] = 0; ui_key(K_SEL); CHECK(!U.wcssel && strstr(C.msg, "Change the WCS when idle"));
@@ -978,9 +981,38 @@ void test_ui(void)
 			/* keys that do nothing where the cursor is: F1-F5 in the probe list, Edit in the
 			 * list of setting categories */
 			U.screen = SCR_WORK; U.pane[SCR_WORK] = 1; ui_render(&fb);
-			for (int i = 0; i < 5; i++) CHECK(ui_sk_shown[i].on == SK_OFF);
+			for (int i = 0; i < 5; i++) CHECK(!ui_sk_shown[i].label || ui_sk_shown[i].on == SK_OFF);
 			U.pane[SCR_WORK] = 0; ui_render(&fb);
-			CHECK(ui_sk_shown[0].on != SK_OFF && ui_sk_shown[1].on != SK_OFF && ui_sk_shown[4].on != SK_OFF);
+			CHECK(ui_sk_shown[0].on != SK_OFF && !ui_sk_shown[1].label && !ui_sk_shown[4].label);
+			/* Work table: "From pos" and "Clear" overwrite an offset. Not on the plain layer (F2 is
+			 * Pause elsewhere): Shift + F2 / F5, and they ask, naming the old and the new value */
+			{
+				wcs_t k0 = WD.wcs[3];
+				WD.wcs[3].off[0] = 11; WD.wcs[3].off[1] = 22; WD.wcs[3].off[2] = -3;
+				U.wcs_row = 3; U.wcs_col = 1;
+				ui_key(K_F2); ui_key(K_F5); ui_key(K_F2);       /* plain: nothing */
+				CHECK(!ui_asking() && WD.wcs[3].off[0] == 11 && WD.wcs[3].off[1] == 22 && WD.wcs[3].off[2] == -3);
+				U.shift = true; ui_render(&fb);
+				CHECK(!strcmp(ui_sk_shown[1].label, "From pos") && !strcmp(ui_sk_shown[4].label, "Clear") && (ui_sk_alt & 2) && (ui_sk_alt & 0x10));
+				ui_key(K_F2);
+				CHECK(ui_asking() && WD.wcs[3].off[1] == 22);
+				ui_render(&fb); snap("19a_work_from_pos_ask");
+				for (int i = 0; i < 6; i++) CHECK(!ui_sk_shown[i].label);
+				ui_key(K_F2);                                   /* the same key again: no */
+				CHECK(!ui_asking() && WD.wcs[3].off[1] == 22 && strstr(C.msg, "Nothing changed"));
+				U.shift = true; ui_key(K_F2); ui_key(K_ENTER);  /* yes */
+				CHECK(!ui_asking() && WD.wcs[3].off[1] == C.mo.pos[1] && WD.wcs[3].off[0] == 11);
+				U.shift = true; ui_key(K_F5);
+				CHECK(ui_asking() && WD.wcs[3].off[0] == 11);
+				ui_render(&fb); snap("19b_work_clear_ask");
+				ui_key(K_CANCEL); CHECK(!ui_asking() && WD.wcs[3].off[0] == 11);
+				U.shift = true; ui_key(K_F5); U.screen = SCR_RUN; ui_render(&fb); U.screen = SCR_WORK;   /* goes with the screen */
+				CHECK(!ui_asking());
+				ui_key(K_ENTER); U.ed.on = false; CHECK(WD.wcs[3].off[0] == 11);
+				U.shift = true; ui_key(K_F5); ui_key(K_ENTER);
+				CHECK(WD.wcs[3].off[0] == 0 && WD.wcs[3].off[1] == 0 && WD.wcs[3].off[2] == 0 && strstr(C.msg, "G57 cleared"));
+				WD.wcs[3] = k0; workdata_save(C.wd_path); U.wcs_row = 0; U.wcs_col = 0; C.msg[0] = 0;
+			}
 			int sp0 = U.pane[SCR_SETTINGS];
 			U.screen = SCR_SETTINGS; U.pane[SCR_SETTINGS] = 0; ui_render(&fb);
 			CHECK(!strcmp(ui_sk_shown[2].label, "Edit") && ui_sk_shown[2].on == SK_OFF && ui_sk_shown[0].on != SK_OFF);

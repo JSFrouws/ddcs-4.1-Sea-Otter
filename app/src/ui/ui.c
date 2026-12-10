@@ -177,6 +177,44 @@ static void run_follow(void)
 	last = m;
 }
 
+static struct { uint64_t t; scr_t scr; char title[80], l1[120], l2[120]; void (*yes)(int); int ctx; } ASK;
+
+void ui_ask(const char *title, const char *line1, const char *line2, void (*yes)(int ctx), int ctx)
+{
+	snprintf(ASK.title, sizeof ASK.title, "%s", title);
+	snprintf(ASK.l1, sizeof ASK.l1, "%s", line1 ? line1 : "");
+	snprintf(ASK.l2, sizeof ASK.l2, "%s", line2 ? line2 : "");
+	ASK.yes = yes; ASK.ctx = ctx; ASK.scr = U.screen; ASK.t = now_ms();
+	U.dirty = true;
+}
+
+bool ui_asking(void)
+{
+	if (ASK.t && (U.screen != ASK.scr || now_ms() - ASK.t > 30000 || ctl_busy() || U.ed.on)) ASK.t = 0;
+	return ASK.t != 0;
+}
+
+static bool ask_key(pkey_t k)
+{
+	if (!ui_asking()) return false;
+	ASK.t = 0; U.shift = false;
+	if (k == K_ENTER) ASK.yes(ASK.ctx);
+	else ctl_toast(false, "Nothing changed");
+	return true;
+}
+
+static void ask_render(fb_t *fb)
+{
+	if (!ui_asking()) return;
+	int bw = 700, bh = 170, bx = (CONTENT_W - bw) / 2, by = BODY_Y + (BODY_H - bh) / 2;
+	gfx_fill(fb, bx, by, bw, bh, RGB(0x3a, 0x2c, 0x10));
+	gfx_rect(fb, bx, by, bw, bh, COL_AMBER); gfx_rect(fb, bx + 1, by + 1, bw - 2, bh - 2, COL_AMBER);
+	gfx_text_c(fb, &font_20, bx + bw / 2, by + 16, COL_AMBER, ASK.title);
+	gfx_text_c(fb, &font_16, bx + bw / 2, by + 58, COL_TXT, ASK.l1);
+	gfx_text_c(fb, &font_14, bx + bw / 2, by + 86, COL_DIM, ASK.l2);
+	gfx_text_c(fb, &font_16, bx + bw / 2, by + bh - 40, COL_TXT, "ENTER = yes   ·   any other key = no");
+}
+
 sk_t ui_spindle_sk(void)
 {
 	return (sk_t){ "Spindle", C.spindle ? "on" : "off", 0, can(C_SPINDLE, NULL, SRC_PANEL) ? SK_OFF : 0 };
@@ -246,6 +284,7 @@ static void key_do(pkey_t k)
 		return;
 	}
 	if (set_ask_key(k)) return;                         /* "reset ALL settings?": Enter or not */
+	if (ask_key(k)) return;                             /* a question is up: Enter = yes, else no */
 	if (!U.pagesel && !U.wcssel && !U.homesel && custom_owns(k)) { U.shift = false; custom_key(k, false); return; }
 	if (k == K_SHIFT) { U.shift = !U.shift; C.touch_axis = -1; return; }
 	U.shift = false;
@@ -328,6 +367,7 @@ void ui_key_release(pkey_t k) { jog_key_release(k); U.dirty = true; }
  * that are the same on every screen while something moves. No drawing, nothing changed. */
 static void soft_keys(sk_t sk[7])
 {
+	if (ui_asking()) { sk[6] = (sk_t){ "Page R", "screens" }; return; }   /* a question: no soft key does anything, F7 is "no" */
 	switch (U.screen) {
 	case SCR_RUN: run_sk(sk); break;
 	case SCR_JOG: jog_sk(sk); break;
@@ -456,6 +496,7 @@ void ui_render(fb_t *fb)
 	} else soft_keys(sk);
 	ui_sk_alt = alt;
 	memcpy(ui_sk_shown, sk, sizeof ui_sk_shown);
+	ask_render(fb);
 	ui_frame(fb, sk);
 	ui_editor_render(fb);
 	run_goto_list(fb);

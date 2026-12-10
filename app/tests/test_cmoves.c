@@ -397,6 +397,15 @@ void test_cmoves(void)
 		/* the owner's square, for the picture */
 		ui_key(K_F7); ui_key(K_MODE);
 		CHECK(U.screen == SCR_CUSTOM);
+		/* F3 Delete asks first: F3 again (or any key but Enter) is "no", Enter deletes */
+		for (int i = 0; i < 10; i++) ui_key(K_YM);
+		ui_key(K_F3); CHECK(ui_asking());
+		snap("42_custom_delete_ask");
+		ui_key(K_F3); CHECK(!ui_asking() && strstr(C.msg, "Nothing changed"));
+		CHECK(cm_load(R, p) == 0 && R->n == 8);
+		ui_key(K_F3); ui_key(K_CANCEL); CHECK(!ui_asking() && cm_load(R, p) == 0 && R->n == 8);
+		ui_key(K_F3); ui_key(K_ENTER);
+		CHECK(!ui_asking() && cm_load(R, p) == 0 && R->n == 7 && R->s[6].kind == CM_DRILL);
 		ui_key(K_F5); ui_key(K_F5);                      /* clear: the three stay */
 		static const pkey_t AR[4] = { K_XP, K_YP, K_XM, K_YM };
 		for (int i = 0; i < 4; i++) {

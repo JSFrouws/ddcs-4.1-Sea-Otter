@@ -57,6 +57,12 @@ Remote access with a password: [ssh-setup.md](ssh-setup.md).
   entry would be refused (Home with the drives off, the WCS menu while a program runs) does
   not open: its key is greyed out and says why.
 - **A key without a label** (a dash) does nothing at all, in every state.
+- **Keys that overwrite or delete stored data ask first**: a box names what will change, with
+  the old and the new value. **Enter** = yes, any other key = no; it goes away after 30 s or
+  with the screen. On the **Work** table the two such keys are on the Shift layer: **Shift +
+  F2 From pos** (the selected cell becomes the machine position, so work zero of that axis is
+  where the tool is) and **Shift + F5 Clear** (the whole row becomes 0). Plain F2 and F5 do
+  nothing there. Deleting a step in Custom moves (F3) asks the same way.
 - **An orange key** (soft key or side button) means its mode or menu is active, for
   example Zero axis or Probe·Macro on the Run page, the screen menu on Page R, or Shift.
   Machine states such as the spindle or an output keep their on/off line instead.
@@ -645,7 +651,7 @@ The keys add:
 
 A rapid line goes up to the safe Z, across, and the next cut goes down again. Every step
 continues from where the one before it ended. **Y±** picks a step, **Enter / F2** edits it,
-**F3** deletes it (a repeat of it goes too), **F5** twice clears steps 4 and on. In the
+**F3** deletes it (a repeat of it goes too) after asking: **Enter** = yes, any other key = no. **F5** twice clears steps 4 and on. In the
 dialog: **Y±** row, **Enter** edits a number or toggles, **F1 OK**, **Cancel** discards.
 
 **Going down.** Only the first cut (step 3) and Repeat set the depth. The tool rapids to just
