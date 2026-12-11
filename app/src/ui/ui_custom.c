@@ -237,12 +237,23 @@ static void dialog_key(pkey_t k)
 /* ---- keys ---- */
 static const int KEY_KIND[] = { [K_SEL] = CM_LINE, [K_TAB] = CM_TOOL, [K_MOD] = CM_ANGLE, [K_SHIFT] = CM_ARC, [K_CANCEL] = CM_DRILL, [K_MODE] = CM_REPEAT };
 
-bool custom_own_keys(void) { return !ctl_busy() && !U.ed.on; }
+bool custom_own_keys(void) { return !ctl_busy() && !U.ed.on && !ui_asking(); }
 
 /* the screen takes Tab, Shift and Mode (the step buttons) while nothing runs */
 bool custom_owns(pkey_t k)
 {
 	return U.screen == SCR_CUSTOM && !ctl_busy() && (k == K_TAB || k == K_SHIFT || k == K_MODE || D.on);
+}
+
+static void del_yes(int at)
+{
+	if (at < CM_FIXED || at >= P.n) return;
+	int was = P.n;
+	cm_remove(&P, at);
+	if (P.n < was - 1) ctl_toast(false, "Step removed, and %d repeat%s of it", was - 1 - P.n, was - 1 - P.n > 1 ? "s" : "");
+	else ctl_toast(false, "Step removed");
+	sel = CLAMP(at - 1, 0, P.n - 1);
+	changed();
 }
 
 void custom_key(pkey_t k, bool sh)
@@ -262,13 +273,11 @@ void custom_key(pkey_t k, bool sh)
 		return;
 	}
 	if (k == K_ENTER || k == K_F2) { open_dialog(P.s[sel].kind, false, sel); return; }
-	if (k == K_F3) {
+	if (k == K_F3) {                                    /* delete: asks first (owner 2026-12-10) */
 		if (sel < CM_FIXED) { ctl_toast(true, "Steps 1-3 stay - edit them instead"); return; }
-		int was = P.n;
-		cm_remove(&P, sel);
-		if (P.n < was - 1) ctl_toast(false, "Step removed, and %d repeat%s of it", was - 1 - P.n, was - 1 - P.n > 1 ? "s" : "");
-		sel = CLAMP(sel - 1, 0, P.n - 1);
-		changed();
+		char t[80];
+		snprintf(t, sizeof t, "Delete step %d (%s)?", sel + 1, CM_NAMES[P.s[sel].kind]);
+		ui_ask(t, "The step is removed from the list, and a repeat of it goes too.", "", del_yes, sel);
 		return;
 	}
 	if (k == K_F4) { P.comp = (P.comp + 1) % 3; changed(); return; }

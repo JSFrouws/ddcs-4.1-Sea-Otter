@@ -164,7 +164,9 @@ static void run_follow(void)
 		held = cl;
 	}
 	if (m == M_RUN && last != M_RUN) {
-		int from = last == M_HOLD ? held : last == M_TOOL ? -1 : C.run_from;
+		/* only a Start that continues from Hold may stay browsing (the cursor on another line
+		 * than the one it stands on); a fresh Start always shows the toolpath (owner 2026-12-10) */
+		int from = last == M_HOLD ? held : -1;
 		bool browsing = U.pane[SCR_RUN] % 3 == 1 && !C.macro_on && n > 0 && from >= 0 && U.prog_line != from;
 		if (browsing) U.run_nav = true;
 		else { U.pane[SCR_RUN] = 0; U.rjmode = 0; U.run_nav = false; }
@@ -173,6 +175,44 @@ static void run_follow(void)
 	if (m != M_RUN && m != M_HOLD) U.run_nav = false;     /* a pause while browsing keeps pane, mode and line */
 	if (m != M_HOLD) { held = -1; sync = -1; }
 	last = m;
+}
+
+static struct { uint64_t t; scr_t scr; char title[80], l1[120], l2[120]; void (*yes)(int); int ctx; } ASK;
+
+void ui_ask(const char *title, const char *line1, const char *line2, void (*yes)(int ctx), int ctx)
+{
+	snprintf(ASK.title, sizeof ASK.title, "%s", title);
+	snprintf(ASK.l1, sizeof ASK.l1, "%s", line1 ? line1 : "");
+	snprintf(ASK.l2, sizeof ASK.l2, "%s", line2 ? line2 : "");
+	ASK.yes = yes; ASK.ctx = ctx; ASK.scr = U.screen; ASK.t = now_ms();
+	U.dirty = true;
+}
+
+bool ui_asking(void)
+{
+	if (ASK.t && (U.screen != ASK.scr || now_ms() - ASK.t > 30000 || ctl_busy() || U.ed.on)) ASK.t = 0;
+	return ASK.t != 0;
+}
+
+static bool ask_key(pkey_t k)
+{
+	if (!ui_asking()) return false;
+	ASK.t = 0; U.shift = false;
+	if (k == K_ENTER) ASK.yes(ASK.ctx);
+	else ctl_toast(false, "Nothing changed");
+	return true;
+}
+
+static void ask_render(fb_t *fb)
+{
+	if (!ui_asking()) return;
+	int bw = 700, bh = 170, bx = (CONTENT_W - bw) / 2, by = BODY_Y + (BODY_H - bh) / 2;
+	gfx_fill(fb, bx, by, bw, bh, RGB(0x3a, 0x2c, 0x10));
+	gfx_rect(fb, bx, by, bw, bh, COL_AMBER); gfx_rect(fb, bx + 1, by + 1, bw - 2, bh - 2, COL_AMBER);
+	gfx_text_c(fb, &font_20, bx + bw / 2, by + 16, COL_AMBER, ASK.title);
+	gfx_text_c(fb, &font_16, bx + bw / 2, by + 58, COL_TXT, ASK.l1);
+	gfx_text_c(fb, &font_14, bx + bw / 2, by + 86, COL_DIM, ASK.l2);
+	gfx_text_c(fb, &font_16, bx + bw / 2, by + bh - 40, COL_TXT, "ENTER = yes   ·   any other key = no");
 }
 
 sk_t ui_spindle_sk(void)
@@ -227,6 +267,8 @@ static void toggle_mode(void)
 	ui_goto(U.screen == SCR_JOG ? SCR_RUN : SCR_JOG);
 }
 
+static void soft_keys(sk_t sk[7]);
+
 static void key_do(pkey_t k)
 {
 	U.dirty = true;
@@ -241,6 +283,8 @@ static void key_do(pkey_t k)
 		else { U.shift = false; ui_editor_key(k, sh); }
 		return;
 	}
+	if (set_ask_key(k)) return;                         /* "reset ALL settings?": Enter or not */
+	if (ask_key(k)) return;                             /* a question is up: Enter = yes, else no */
 	if (!U.pagesel && !U.wcssel && !U.homesel && custom_owns(k)) { U.shift = false; custom_key(k, false); return; }
 	if (k == K_SHIFT) { U.shift = !U.shift; C.touch_axis = -1; return; }
 	U.shift = false;
@@ -249,6 +293,14 @@ static void key_do(pkey_t k)
 	bool jogpane = (U.screen == SCR_JOG && ui_pane() == 0) || (run_jog_pane() && (U.rjmode == 0 || U.rjmode == 3));   /* the arrows jog there */
 	if (motion_jogging(&C.mo) && !(jogpane && !sh && jog_is_jog_key(k))) motion_jog_cont(&C.mo, -1, 0);
 	if (!(sh && U.screen == SCR_JOG) && !(run_jog_pane() && U.rjmode == 1 && jog_is_jog_key(k))) C.touch_axis = -1;   /* zero axis: the same key twice */
+	/* A soft key that shows nothing does nothing (owner 2026-12-10: F1 on Settings was drawn
+	 * blank while a program ran and still saved). The keys are worked out exactly as drawn */
+	if (k >= K_F1 && k <= K_F7) {
+		sk_t sk[7];
+		memset(sk, 0, sizeof sk);
+		U.shift = sh; soft_keys(sk); U.shift = false;
+		if (!sk[k - K_F1].label) return;
+	}
 	if (k != K_F3) C.rewind_ask = 0;                   /* "back to line 1?" waits for Reset only */
 	bool ps = U.pagesel, ws = U.wcssel, hs = U.homesel;
 	U.pagesel = false; U.wcssel = false; U.homesel = false;   /* the menus close on any key */
@@ -268,7 +320,8 @@ static void key_do(pkey_t k)
 	else if (k == K_F3 && run_reset_locked()) ctl_toast(true, "Pause first (F2)");
 	else if (k == K_F3 && run_reset_rewinds()) run_rewind_press();
 	else if (k == K_F3 && (busy || C.m == M_LIMIT || C.macro_on || C.m == M_TOOL)) act(C_STOP, NULL, SRC_PANEL);
-	else if (k == K_F1 && C.m == M_HOLD) act(C_START, NULL, SRC_PANEL);         /* on hold: Start resumes, any screen */
+	/* on hold: Start resumes, on any screen but Settings, where F1 is always Save */
+	else if (k == K_F1 && C.m == M_HOLD && !(U.screen == SCR_SETTINGS && !ps)) act(C_START, NULL, SRC_PANEL);
 	else if (ps && k >= K_F1 && k <= K_F6) ui_goto(PAGE_KEYS[k - K_F1]);
 	else if (ws && k >= K_F1 && k <= K_F6) {           /* the WCS menu: F1-F6 = G54-G59 */
 		if (ui_wcs_why()) ctl_toast(true, "%s", ui_wcs_why());
@@ -314,6 +367,7 @@ void ui_key_release(pkey_t k) { jog_key_release(k); U.dirty = true; }
  * that are the same on every screen while something moves. No drawing, nothing changed. */
 static void soft_keys(sk_t sk[7])
 {
+	if (ui_asking()) { sk[6] = (sk_t){ "Page R", "screens" }; return; }   /* a question: no soft key does anything, F7 is "no" */
 	switch (U.screen) {
 	case SCR_RUN: run_sk(sk); break;
 	case SCR_JOG: jog_sk(sk); break;
@@ -354,21 +408,30 @@ static void soft_keys(sk_t sk[7])
 		for (int i = 0; i < 6; i++) sk[i] = (sk_t){ SCR_SHORT[PAGE_KEYS[i]], PAGE_KEYS[i] == U.screen ? "screen · here" : "screen" };
 		sk[6] = (sk_t){ "Page R", "close · Mode: moves", 0, 1 };
 	}
-	if (C.m == M_TOOL) sk[2] = (sk_t){ "Reset", "stop program" };
+	/* F3 reads what its press does in this state (owner 2026-12-10: "if it is not a reset, use
+	 * the word Stop"): Stop where it sends C_STOP - the run or move ends, the resume point
+	 * stays; Reset only where it goes back to line 1. The same on every screen; see key_do */
+	bool menus = U.pagesel || U.wcssel || U.homesel;
+	if (C.m == M_TOOL) sk[2] = (sk_t){ "Stop", "ends the program" };
+	if (C.m == M_LIMIT && !menus) sk[2] = (sk_t){ "Stop", "all off" };
+	if (C.macro_on && C.m == M_IDLE && !menus) sk[2] = (sk_t){ "Stop", "cancel macro" };
+	if (C.countdown && !menus) sk[2] = (sk_t){ "Stop", "cancel start" };
+	bool save = U.screen == SCR_SETTINGS && !U.pagesel;   /* F1 there is Save in every state */
 	if (ctl_busy()) {                       /* while anything moves, F2/F3 are Pause/Reset everywhere */
 		if (C.m == M_HOLD) sk[1] = (sk_t){ "Stop", C.hold_move ? "end the move" : "end the run" };
 		else sk[1] = (sk_t){ "Pause", C.m == M_RUN || C.m == M_MOVE ? "feed hold" : C.m == M_HOMING ? "ends homing" : "ends probing" };
-		if (run_reset_locked()) sk[2] = (sk_t){ "Reset", "pause first", 0, SK_OFF };
+		if (run_reset_locked()) sk[2] = (sk_t){ "Stop", "pause first", 0, SK_OFF };
 		else if (run_reset_rewinds()) sk[2] = (sk_t){ "Reset", run_rewind_asking() ? "again = line 1" : "to line 1 (asks)" };
-		else sk[2] = (sk_t){ "Reset", "stop" };
-		if (U.screen != SCR_RUN && !U.pagesel) sk[0] = (sk_t){ NULL, NULL };
-		if (C.m == M_HOLD) sk[0] = (sk_t){ "Start", "resume", 0, ui_sk_can(C_START, NULL) };
+		else sk[2] = (sk_t){ "Stop", C.macro_on ? "ends the macro" : C.m == M_HOMING ? "ends homing" : C.m == M_PROBING ? "ends probing" : "ends the move" };
+		if (U.screen != SCR_RUN && !U.pagesel && !save) sk[0] = (sk_t){ NULL, NULL };
+		if (save) { /* stays Save */ }
+		else if (C.m == M_HOLD) sk[0] = (sk_t){ "Start", "resume", 0, ui_sk_can(C_START, NULL) };
 		/* Start and Pause show which one can be pressed (owner 2026-12-09): while it moves Start
 		 * is greyed out; the Run page greys Pause out while nothing does (run_sk) */
 		else if (U.screen == SCR_RUN && !U.pagesel && !U.wcssel && !U.homesel) sk[0].on = SK_OFF;
 	}
-	if (C.m == M_OFF) sk[2] = (sk_t){ "Reset", "drives ON" };
-	if (C.m == M_ESTOP) sk[2] = (sk_t){ "Reset", "release E-stop", 0, SK_OFF };   /* the press only says so */
+	if (C.m == M_OFF) sk[2] = (sk_t){ "Drives", "switch ON" };
+	if (C.m == M_ESTOP) sk[2] = (sk_t){ "E-stop", "release it", 0, SK_OFF };   /* the press only says so */
 }
 
 void ui_render(fb_t *fb)
@@ -381,6 +444,7 @@ void ui_render(fb_t *fb)
 	if (ui_yield) STALL_WATCH("render:yield", ui_yield());   /* the long draws outside the toolpath yield too (2026-10-31) */
 	if (C.m == M_RUN && U.screen == SCR_JOG) U.screen = SCR_RUN;   /* started remotely while on Jog */
 	run_follow();
+	set_asking();                                         /* the question goes when the screen does */
 	if (U.screen == SCR_RUN && U.pane[SCR_RUN] % 3 == 2 && !run_jog_allowed()) { U.pane[SCR_RUN] = 0; U.rjmode = 0; }   /* a program started: back to the toolpath */
 	static uint32_t load_seen;                            /* a program loaded (panel, API, Files): */
 	if (C.load_seq != load_seen) {                       /* the Run page back on the toolpath (owner 2026-11-08) */
@@ -432,10 +496,13 @@ void ui_render(fb_t *fb)
 	} else soft_keys(sk);
 	ui_sk_alt = alt;
 	memcpy(ui_sk_shown, sk, sizeof ui_sk_shown);
+	ask_render(fb);
 	ui_frame(fb, sk);
 	ui_editor_render(fb);
 	run_goto_list(fb);
-	U.dirty = false;
+	/* a toolpath picture still being built: the next frame draws its next slice */
+	U.dirty = ui_view_pending;
+	ui_view_pending = false;
 }
 
 uint8_t ui_leds(void)

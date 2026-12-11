@@ -85,13 +85,18 @@ void work_sk(sk_t sk[7])
 	/* in the probe list F1-F5 do nothing; in the table they are refused where the table is locked */
 	bool list = ui_pane() == 1;
 	uint8_t e = list ? SK_OFF : ui_sk_can(C_EDIT_TABLE, NULL);
-	if (U.shift) { sk[3] = (sk_t){ "Job", "none (all off)", 0, list || ctl_busy() || C.m == M_TOOL ? SK_OFF : 0 }; return; }
+	if (U.shift) {
+		/* the two keys that overwrite an offset: here, not on the plain layer (F2 is Pause
+		 * elsewhere), and they ask first (owner 2026-12-10) */
+		sk[1] = (sk_t){ "From pos", "cell = here (asks)", 0, e };
+		sk[3] = (sk_t){ "Job", "none (all off)", 0, list || ctl_busy() || C.m == M_TOOL ? SK_OFF : 0 };
+		sk[4] = (sk_t){ "Clear", "row (asks)", 0, e };
+		return;
+	}
 	const wcs_t *r = &WD.wcs[U.wcs_row];
 	sk[0] = (sk_t){ "Activate", "this WCS", 0, e };
-	sk[1] = (sk_t){ "From pos", "cell = here", 0, e };
 	sk[2] = (sk_t){ "Edit", "cell", 0, e };
 	sk[3] = (sk_t){ "In job", "toggle", 0, e || ctl_wcs_fixed(U.wcs_row) || (!r->job && C.prog.multi_wcs) ? SK_OFF : 0 };
-	sk[4] = (sk_t){ "Clear", "row", 0, e };
 	sk[5] = (sk_t){ "Probe", "routine" };
 	if (list) {                                          /* F6 arms the routine under the cursor */
 		static const arg_t setter = { .kind = 1 };
@@ -100,6 +105,26 @@ void work_sk(sk_t sk[7])
 }
 
 static void set_cell(double v, int ctx) { WD.wcs[ctx / 10].off[ctx % 10] = v; workdata_save(C.wd_path); }
+
+/* the answers to "overwrite?" (ctx = row * 10 + column); the table may have locked meanwhile */
+static void from_pos_yes(int ctx)
+{
+	const char *w = can(C_EDIT_TABLE, NULL, SRC_PANEL);
+	if (w) { ctl_toast(true, "%s", w); return; }
+	int row = ctx / 10, col = ctx % 10;
+	WD.wcs[row].off[col] = C.mo.pos[col];
+	workdata_save(C.wd_path);
+	ctl_toast(false, "G%d %c = current position (work %c is now 0)", 54 + row, AXIS_CH[col], AXIS_CH[col]);
+}
+
+static void clear_yes(int ctx)
+{
+	const char *w = can(C_EDIT_TABLE, NULL, SRC_PANEL);
+	if (w) { ctl_toast(true, "%s", w); return; }
+	memset(WD.wcs[ctx / 10].off, 0, sizeof WD.wcs[0].off);
+	workdata_save(C.wd_path);
+	ctl_toast(false, "G%d cleared", 54 + ctx / 10);
+}
 
 void work_key(pkey_t k, bool sh)
 {
@@ -127,16 +152,33 @@ void work_key(pkey_t k, bool sh)
 		else ctl_toast(false, "Job cleared - Start runs on the active WCS only");
 		return;
 	}
+	if (!sh && (k == K_F2 || k == K_F5)) return;       /* nothing on the plain layer */
 	if (k != K_F1 && k != K_SEL && k != K_F2 && k != K_F3 && k != K_ENTER && k != K_MOD && k != K_F4 && k != K_F5) return;
 	const char *w = can(C_EDIT_TABLE, NULL, SRC_PANEL);
 	if (w) { ctl_toast(true, "%s", w); return; }
 	wcs_t *r = &WD.wcs[U.wcs_row];
+	if (k == K_F2 || k == K_F5) {                      /* Shift + F2 / F5: ask, naming old and new */
+		char t[80], l1[120], a[24], b[24];
+		int ax = U.wcs_col;
+		if (k == K_F2) {
+			fmt_pos(a, sizeof a, r->off[ax]); fmt_pos(b, sizeof b, C.mo.pos[ax]);
+			snprintf(t, sizeof t, "Set G%d %c from the position the machine is at?", 54 + U.wcs_row, AXIS_CH[ax]);
+			snprintf(l1, sizeof l1, "G%d %c offset:  %s  →  %s", 54 + U.wcs_row, AXIS_CH[ax], a, b);
+			ui_ask(t, l1, "Work zero of that axis moves to where the tool is now. The old value is gone.", from_pos_yes, U.wcs_row * 10 + ax);
+		} else {
+			int n = 0;
+			n += snprintf(l1 + n, sizeof l1 - (size_t)n, "now ");
+			for (int i = 0; i < NAXES && n < (int)sizeof l1 - 30; i++) { fmt_pos(a, sizeof a, r->off[i]); n += snprintf(l1 + n, sizeof l1 - (size_t)n, "%c %s  ", AXIS_CH[i], a); }
+			snprintf(l1 + n, sizeof l1 - (size_t)n, "→  all 0");
+			snprintf(t, sizeof t, "Clear the whole row G%d?", 54 + U.wcs_row);
+			ui_ask(t, l1, "Every axis of this work offset becomes 0 (the machine zero). The old values are gone.", clear_yes, U.wcs_row * 10);
+		}
+		return;
+	}
 	if (k == K_F1 || k == K_SEL) { WD.active = U.wcs_row; ctl_toast(false, "G%d active", 54 + U.wcs_row); }
-	else if (k == K_F2) { r->off[U.wcs_col] = C.mo.pos[U.wcs_col]; ctl_toast(false, "G%d %c = current position (work %c is now 0)", 54 + U.wcs_row, AXIS_CH[U.wcs_col], AXIS_CH[U.wcs_col]); }
 	else if (k == K_F4 && ctl_wcs_fixed(U.wcs_row)) ctl_toast(true, "G%d is set by the G-code - stays in the job", 54 + U.wcs_row);
 	else if (k == K_F4 && !r->job && C.prog.multi_wcs) ctl_toast(true, "Program sets G54-G59 itself - no multi-part job");
 	else if (k == K_F4) { r->job = !r->job; ctl_toast(false, "G%d %s the multi-part job", 54 + U.wcs_row, r->job ? "added to" : "removed from"); }
-	else if (k == K_F5) { memset(r->off, 0, sizeof r->off); ctl_toast(false, "G%d cleared", 54 + U.wcs_row); }
 	else {
 		char l[48];
 		snprintf(l, sizeof l, "G%d %c  (machine position of zero)", 54 + U.wcs_row, AXIS_CH[U.wcs_col]);

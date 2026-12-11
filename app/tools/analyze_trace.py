@@ -1,4 +1,4 @@
-"""Reconcile a PANDORA_TRACE bus trace: bursts sent per axis vs the FPGA position counters.
+"""Reconcile a SEAOTTER_TRACE bus trace: bursts sent per axis vs the FPGA position counters.
 Usage: analyze_trace.py build/ptrace.txt"""
 import sys
 

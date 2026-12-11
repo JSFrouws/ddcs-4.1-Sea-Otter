@@ -97,6 +97,11 @@ void ui_editor_key(pkey_t k, bool shift);
 void ui_editor_turn(int n);
 void ui_editor_render(fb_t *fb);
 void ui_view_render(fb_t *fb, int x, int y, int w, int h, bool mini);
+extern int ui_view_slice;            /* path vertices drawn per frame while a toolpath picture is built */
+extern int ui_view_builds, ui_view_slices;   /* counters: builds started, slices drawn */
+void ui_view_invalidate(void);       /* the cached picture and a build under way are dropped */
+bool ui_view_building(void);         /* a picture is being built in the background */
+extern bool ui_view_pending;         /* this frame left it unfinished */
 bool ui_view_key(pkey_t k);
 void ui_scan_files(void);
 void ui_files_path(char *out, size_t n, const char *name);   /* source root / folder / name */
@@ -109,6 +114,14 @@ void files_render(fb_t *fb); void files_key(pkey_t k, bool sh); void files_sk(sk
 void work_render(fb_t *fb); void work_key(pkey_t k, bool sh); void work_sk(sk_t sk[7]);
 void tools_render(fb_t *fb); void tools_key(pkey_t k, bool sh); void tools_sk(sk_t sk[7]);
 void set_render(fb_t *fb);  void set_key(pkey_t k, bool sh);  void set_sk(sk_t sk[7]);
+bool set_asking(void);        /* Settings: "reset ALL settings?" is on the screen */
+/* A question before a key overwrites or deletes stored data (owner 2026-12-10): a box that
+ * names what will happen; Enter = yes (then yes(ctx) runs), any other key = no. One step.
+ * It goes after 30 s, with the screen, and when the machine starts to move */
+void ui_ask(const char *title, const char *line1, const char *line2, void (*yes)(int ctx), int ctx);
+bool ui_asking(void);
+int set_ask_step(void);       /* ... 1 "Are you sure?", 2 "Are you really sure?", 0 neither */
+bool set_ask_key(pkey_t k);   /* ... and takes every key: Enter = yes, anything else = no */
 void macros_render(fb_t *fb); void macros_key(pkey_t k, bool sh); void macros_sk(sk_t sk[7]);
 void io_render(fb_t *fb);    void io_key(pkey_t k, bool sh);    void io_sk(sk_t sk[7]);
 void custom_render(fb_t *fb); void custom_key(pkey_t k, bool sh); void custom_sk(sk_t sk[7]);

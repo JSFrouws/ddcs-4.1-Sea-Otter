@@ -56,6 +56,13 @@ Remote access with a password: [ssh-setup.md](ssh-setup.md).
   menu; the F1-F5 keys in the probe list, where only F6 does something. A menu whose every
   entry would be refused (Home with the drives off, the WCS menu while a program runs) does
   not open: its key is greyed out and says why.
+- **A key without a label** (a dash) does nothing at all, in every state.
+- **Keys that overwrite or delete stored data ask first**: a box names what will change, with
+  the old and the new value. **Enter** = yes, any other key = no; it goes away after 30 s or
+  with the screen. On the **Work** table the two such keys are on the Shift layer: **Shift +
+  F2 From pos** (the selected cell becomes the machine position, so work zero of that axis is
+  where the tool is) and **Shift + F5 Clear** (the whole row becomes 0). Plain F2 and F5 do
+  nothing there. Deleting a step in Custom moves (F3) asks the same way.
 - **An orange key** (soft key or side button) means its mode or menu is active, for
   example Zero axis or Probe·Macro on the Run page, the screen menu on Page R, or Shift.
   Machine states such as the spindle or an output keep their on/off line instead.
@@ -80,7 +87,7 @@ Remote access with a password: [ssh-setup.md](ssh-setup.md).
 | **Cancel** | Back / discard |
 | **F1 Start** | Start or resume the program |
 | **F2 Pause** | Feed hold on **every** screen while something moves. Once the program is on hold the key reads **Stop**: it ends the run and keeps the resume point |
-| **F3 Reset** | Stops a jog, homing, a Goto move, a macro, probing or a tool change on **every** screen. It does **not** stop a running program (the key is greyed out: Pause first); on a paused program it asks *back to line 1?*. Also switches the drives on after DRIVES OFF |
+| **F3** (called *F3 Reset* in this manual) | The key reads what a press does right now, on every screen. **Stop**: it ends what is going on and the resume point stays: homing (*ends homing*), a Goto move (*ends the move*), probing, a macro (*ends the macro*, or *cancel macro* before Start), a tool change (*ends the program*), a remote start counting down (*cancel start*), at a limit or idle on Run (*all off*: spindle, coolant, outputs). While a program runs it reads **Stop · pause first**, greyed out: it does **not** stop a running program. **Reset**: only where it goes back to line 1: on a paused program, or on Run with a resume point (*to line 1 (asks)*). **Drives · switch ON** after DRIVES OFF. **E-stop · release it** (greyed out) while the E-stop is pressed. **Close · agent card** on Run with an agent card open. Never Pause |
 
 **The screen menu** (Page R, then):
 
@@ -171,7 +178,9 @@ Every other key works as usual, F2 Pause and F3 Reset included.
 4. Check with **Goto 0** (Jog F2): Z up to safe height, then XY to 0. A blue banner shows it
    while it moves. **F2 Pause** holds it and **F1 Start** continues it, from any screen.
    **F3 Reset** ends it. **Shift + F2** on Jog is *Safe Z*: Z up only.
-5. Several parts: **Jog F5 WCS** picks G55, G56…; on **Work** mark them **F4 In job**.
+5. Several parts: **Jog F5 WCS** steps to the next work offset (G54 → G55 → … → G59 → G54, the same
+   with Shift). The bottom-right pane of the Jog screen shows all six; the active one, which a
+   touch-off sets, is bright. Not while a program runs or waits at a tool change; on **Work** mark them **F4 In job**.
    Start then cuts **per tool**: everything the first tool does, on every JOB part in turn,
    then **one** tool change, then the second tool on every part, and so on. So 4 parts
    with 3 tools means 3 tool changes, not 12. Between parts Z goes up to the safe height.
@@ -278,11 +287,13 @@ start the key is greyed out and a press says why.
   Enter and Cancel only switch this; they never change the resume point. On **Pause** the
   pane always browses, its cursor on the line the run stopped on.
 - **Browsing survives Pause and Start**: if the Program pane has the focus and its cursor
-  is on another line than the one the run starts or continues from, Start leaves you there,
-  still browsing on that line: after a Pause while browsing, after moving the cursor during
-  the pause, and on a fresh start too. **Cancel** goes back to the running line. With the
-  cursor on the line the run continues from (you did not move it, or you picked that line as
-  the resume point), Start puts the focus back on the toolpath and the listing follows.
+  is on another line than the one the paused run stands on, Start leaves you there, still
+  browsing on that line: after a Pause while browsing, or after moving the cursor during the
+  pause. **Cancel** goes back to the running line. With the cursor on the line the run
+  continues from (you did not move it), Start puts the focus back on the toolpath and the
+  listing follows.
+- **A fresh Start** (not from a pause) always puts the focus on the toolpath, and the listing
+  follows, wherever the cursor was.
 - **Pendant in the Program pane**: while it browses (also on Pause), dead-man held + switch
   OFF + wheel scrolls the listing (X1 / X10 / X100 = 1 / 10 / 100 lines a click) and changes
   no override. While it follows, the wheel sets the overrides as on the toolpath pane.
@@ -405,6 +416,17 @@ coolant) and approaches it: Z up, XY across, then down.
   counts as done. Parts before the picked one have that whole tool section done. The picked part
   is done up to the line, and later parts only up to the section's start. Drawing N parts
   costs N times the drawing time on a redraw (the G-code view avoids it).
+- **Large programs are drawn in the background.** The picture of the path is built a few
+  thousand points per frame (4000), off screen, and shown when it is complete; the keys,
+  the DRO and the listing go on meanwhile. Until then the picture from before stays - after
+  moving the cursor up in the listing its orange part reaches a little too far for a moment,
+  after a zoom or pan the path is still the old size for a moment while the tool marker
+  already sits at its new place. Whatever changes the picture during that time starts it
+  again, so with a key held down the new picture comes once the key is released. A newly
+  loaded program first shows the empty pane with the grid and the stock box, and the path
+  grows into it. Moving the cursor down, lines getting done during a run and a Tab between
+  the panes need no new picture. The small preview on the Files page is drawn the same way.
+  A program of a few thousand lines is complete in its first frame, as before.
 - **After a restart or a power cut** the program comes back loaded, with the resume point
   near where it was. While a program runs, Sea Otter saves its line once a minute, so the
   resume point can be up to a minute behind. Check the line before you press Start. It never starts
@@ -569,9 +591,13 @@ would leave the soft or bench limits is refused at Start, like a program.
 | **`macros`** folder on the **CNCDISK** network share (`/local/macros`) | **your own**: copy `.nc` files there from a PC, no USB stick or restart needed (F4 Rescan on the Macros page) |
 | *built in* | **Probe X+, X−, Y+, Y−, Z−**: one probe move in that direction (two touches with a slow feed set), then back off. They set nothing themselves; the Run page's jog pane (§ 3.5a) asks the value afterwards. Always there, can't be changed or removed (2026-11-08) |
 
-**On a key** (2026-11-08): on the Macros page, **F2 Key** puts the selected macro on the next
-key in turn: F1, F2, F3, F4, F6, then none again (the row says *Run, jog pane: F5 + F1*).
-A key holds one macro; putting another on it replaces the first. On the Run page, in the jog
+**On a key**: on the Macros page pick the macro and press **F5 Key** (its second line says
+which key the macro has now). The soft keys then read *Assign to F1*, *F2*, *F3*, *F4* and
+*F6*, each with the macro that holds it now, or *free*. Press one to put the macro there; **F5
+again** leaves without assigning. The macro's own key (*this one: take off*) removes it from
+that key. A key holds one macro and a macro has one key: a macro keeps its key unless that
+same key is given to another macro, which the message then says (the row in the list shows
+*Run, jog pane: F5 + F1*). On the Run page, in the jog
 pane, **F5** and then that key runs the macro at once. The keys are kept per machine (next to
 the work offsets, `<work data>.keys`). Over the network: `GET macros` shows each macro's key,
 `POST macros/keys` sets them, `macros/file` reads, writes and deletes your own macros
@@ -636,7 +662,7 @@ The keys add:
 
 A rapid line goes up to the safe Z, across, and the next cut goes down again. Every step
 continues from where the one before it ended. **Y±** picks a step, **Enter / F2** edits it,
-**F3** deletes it (a repeat of it goes too), **F5** twice clears steps 4 and on. In the
+**F3** deletes it (a repeat of it goes too) after asking: **Enter** = yes, any other key = no. **F5** twice clears steps 4 and on. In the
 dialog: **Y±** row, **Enter** edits a number or toggles, **F1 OK**, **Cancel** discards.
 
 **Going down.** Only the first cut (step 3) and Repeat set the depth. The tool rapids to just
@@ -695,7 +721,48 @@ the pendant alone can do everything.
 - Values marked **idle only** (machine settings) can't change while anything moves.
 - **F5 Hint** shows a few sentences on what the focused setting does, in a box on the
   right (it moves out of the way of the focused row). F5 again hides it.
-- **F2** restores this machine's original values. **F4** exports the settings to USB.
+- **F1 Save** writes the settings, the work offsets and tools to disk (changes are saved by
+  themselves as well). The key always reads *Save*: greyed out and refused while a program
+  runs or the machine moves, working while idle and on hold. On this screen F1 is never
+  Start: to continue a paused program go back to the Run screen (Mode).
+- **F2 does nothing** on this screen while nothing moves (it is Pause while something does).
+- **F4** exports the settings to a USB stick, as `seaotter-settings.cfg`.
+- **Factory defaults** take three presses of three different keys, only while the machine is
+  idle:
+  1. **Shift + F4** opens an amber box, *Are you sure?* It lists what is reset: the axes
+     (steps per mm, speeds, accelerations, jerk, drive outputs and directions), homing and
+     limits (limit, home and E-stop inputs and their levels, soft limits and travel), spindle
+     and outputs, tool change and tool setter, probe, macro positions, G-code and path
+     options, the API switches and port, pendant, display and jog preferences. It does
+     **not** touch the work offsets, the tool table, the loaded program, the macros or their
+     keys.
+  2. **Enter** there opens a red box, *Are you really sure?* It says what follows: the machine
+     moves wrongly until it is set up again (wrong distance or direction, a limit switch or
+     the E-stop possibly not seen). For its first second this box ignores every key.
+  3. **Modify** there resets everything.
+
+  Any other key at either box answers *Nothing reset*. A box goes away by itself after 30 s,
+  when the screen is left or when the machine is no longer idle, and while one is up no soft
+  key does anything. Before anything is reset, the settings as they are go into a file next
+  to the settings file, named after it with `.before-defaults-` and the date and time; the
+  message names it, and if that file cannot be written nothing is reset. To go back, use
+  **Restore** (next point). There is no reset of a single setting; a single value is changed
+  by editing it.
+- **Restore a backup: Shift + F5**, only while the machine is idle. It lists the backups
+  next to the settings file (those saved before a factory reset, `.before-defaults-`, and
+  before an earlier restore, `.before-restore-`) and the export on a USB stick if one is in
+  (`seaotter-settings.cfg`, or the older `pandora-settings.cfg`), newest first, at most
+  twelve. Each line gives the file's date and time, what it is, and how many settings differ
+  from the ones in use now, in amber when axis settings are among them. **Y±** picks one, **Enter** asks once (*Restore the settings of ...?*) and Enter
+  there restores it; any other key answers *Nothing changed*. **Cancel**, **F5** or any
+  other key leaves the list.
+  Before the restore the settings as they are go into a new `.before-restore-` file (if it
+  cannot be written, nothing is restored), so a restore can itself be undone from the same
+  list. The file is read like the settings file at start-up, on top of the defaults: a
+  setting the file does not have takes its default, a line this version does not know is
+  ignored. The axis configuration applies at once, and when axis settings changed the
+  message says **HOME AGAIN**: the position the machine thinks it has no longer fits. The
+  work offsets, the tool table, the macros and the loaded program are not touched.
 
 Useful ones: *Display › Default toolpath view* (2D / ISO / G-code view) ·
 *G-code* (§ 10: G4 P in seconds or ms, G43 tool length, G41/G42, block delete) ·
@@ -724,7 +791,7 @@ right now, the LEDs and the FPGA position counters. **F6** or **Cancel** goes ba
 | Wheel, dead-man held, switch X/Y/Z/4 | **Jogs** that axis 0.001 / 0.01 / 0.1 mm per count (refused while running) |
 | Quick press of the dead-man (switch OFF) | **Enter** on the focused item |
 | **Jog screen**: dead-man held, switch X/Y/Z/4 | That axis's row lights up in a soft amber (on Jog and Run) and the jog pane is focused: only then does the wheel jog |
-| **Jog screen**: dead-man held, switch OFF | The **Jog setup** pane is focused: the wheel changes the setup (step, WCS, …), never jogs |
+| **Jog screen**: dead-man held, switch OFF | The **Jog setup** pane is focused: the wheel changes the setup (edge Ø, step, jog speed), never jogs |
 | Pendant E-stop | Same as the panel E-stop (§ 4.2) |
 
 The wheel never acts as a jog key. Before this fix, turning it on the Jog screen with the

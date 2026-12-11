@@ -1,4 +1,4 @@
-/* Pandora - replacement operator app for the DDCS V4.1.
+/* Sea Otter - replacement operator app for the DDCS V4.1.
  *
  *   seaotter                on the controller: vendor /dev/motion, TM1638 keys, /dev/fb0
  *   seaotter --sim          simulated FPGA + machine (host, or on the unit without moving anything)
@@ -40,7 +40,7 @@ static uint64_t signature(void)
 	return h;
 }
 
-/* PANDORA_TRACE: bus accesses go to a RAM ring (no I/O while running, so timing is
+/* SEAOTTER_TRACE: bus accesses go to a RAM ring (no I/O while running, so timing is
  * unchanged) and are written out at exit */
 #define TRN (1 << 20)
 static struct { uint32_t t; char d; uint8_t a; uint16_t v; } *tr;
@@ -232,9 +232,11 @@ int main(int argc, char **argv)
 	snprintf(cfg, sizeof cfg, "%s/seaotter.cfg", data);
 	snprintf(wd, sizeof wd, "%s/seaotter-work.cfg", data);
 
-	/* PANDORA_TRACE=file: log every FPGA register access (diagnostics on the real unit) */
+	/* SEAOTTER_TRACE=file: log every FPGA register access (diagnostics on the real unit).
+	 * The variable's first name, PANDORA_TRACE, is still read */
 	static FILE *trace_f;
-	if (getenv("PANDORA_TRACE") && (trace_f = fopen(getenv("PANDORA_TRACE"), "w"))) {
+	const char *trace_to = getenv("SEAOTTER_TRACE") ? getenv("SEAOTTER_TRACE") : getenv("PANDORA_TRACE");
+	if (trace_to && (trace_f = fopen(trace_to, "w"))) {
 		tr = calloc(TRN, sizeof *tr);
 		bus->trace = trace_cb; bus->trace_ctx = trace_f;
 	}

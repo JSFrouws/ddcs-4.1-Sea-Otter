@@ -3,8 +3,11 @@
 #include <stdlib.h>
 #include <string.h>
 #include <sys/stat.h>
+#include <glob.h>
+#include <utime.h>
 #include "t.h"
 #include "ui/ui.h"
+#include "core/macro.h"
 #include "sim/fpga_sim.h"
 #include "hal/display.h"
 #include "net/api_message.h"
@@ -30,6 +33,44 @@ static void snap(const char *name)
 }
 
 static void keys(const pkey_t *k, int n) { for (int i = 0; i < n; i++) ui_key(k[i]); }
+
+/* Every soft key that is drawn blank or greyed out - every screen, pane and layer, in the
+ * state the machine is in now: a press changes nothing (settings, work data, macro keys, the
+ * machine). Owner 2026-12-10: a blank F1 on Settings still saved. Returns the keys pressed */
+static int walk_dead_keys(mstate_t want)
+{
+	int pressed = 0, pane0[SCR__N];
+	scr_t s0 = U.screen;
+	memcpy(pane0, U.pane, sizeof pane0);
+	for (int s = 0; s < SCR__N; s++) for (int pane = 0; pane < ui_npanes((scr_t)s); pane++) for (int sh = 0; sh < 2; sh++) {
+		U.screen = (scr_t)s; U.pane[s] = pane; U.shift = sh; U.rjmode = 0;
+		ui_render(&fb);
+		if (U.screen != (scr_t)s || ui_pane() != pane) continue;   /* not to be had in this state */
+		sk_t sk[7];
+		memcpy(sk, ui_sk_shown, sizeof sk);
+		for (int i = 0; i < 7; i++) {
+			if (sk[i].label && sk[i].on != SK_OFF) continue;
+			static settings_t set0; static workdata_t wd0; static char mk0[sizeof macro_keys];
+			memcpy(&set0, &SET, sizeof SET); memcpy(&wd0, &WD, sizeof WD); memcpy(mk0, macro_keys, sizeof mk0);
+			int armed = C.armed, resume = C.resume_line, done = C.work_done, line = U.prog_line;
+			bool sp = C.spindle, mo = C.macro_on, ld = C.prog.loaded; int co = C.coolant;
+			C.msg[0] = 0;
+			U.screen = (scr_t)s; U.pane[s] = pane; U.shift = sh;
+			ui_key((pkey_t)(K_F1 + i));
+			bool same = !memcmp(&set0, &SET, sizeof SET) && !memcmp(&wd0, &WD, sizeof WD) && !memcmp(mk0, macro_keys, sizeof mk0) &&
+				C.m == want && C.armed == armed && C.resume_line == resume && C.work_done == done && U.prog_line == line &&
+				C.spindle == sp && C.macro_on == mo && C.prog.loaded == ld && C.coolant == co &&
+				U.screen == (scr_t)s && !U.ed.on && !U.pagesel && !U.wcssel && !U.homesel && !set_asking() &&
+				!strstr(C.msg, "saved") && !strstr(C.msg, "Exported");
+			if (!same) printf("  dead key acted: state %d screen %d pane %d shift %d F%d (%s) msg '%s'\n", want, s, pane, sh, i + 1, sk[i].label ? sk[i].label : "blank", C.msg);
+			CHECK(same);
+			U.ed.on = false;
+			pressed++;
+		}
+	}
+	U.screen = s0; memcpy(U.pane, pane0, sizeof pane0); U.shift = false; U.rjmode = 0; C.msg[0] = 0;
+	return pressed;
+}
 
 void test_ui(void)
 {
@@ -590,6 +631,7 @@ void test_ui(void)
 			CHECK(ui_pane_count() == 3 && ui_pane_pos() == 0 && ui_pane_step(1) == 1 && ui_pane_step(-1) == 2);
 			/* a remote start counting down: the arming stays what was asked for */
 			C.countdown = 3; ui_render(&fb);
+			CHECK(!strcmp(ui_sk_shown[2].label, "Stop") && !strcmp(ui_sk_shown[2].sub, "cancel start"));
 			CHECK(ui_sk_shown[4].on == SK_OFF);
 			ui_key(K_F5); CHECK(C.armed == ARM_TRYCUT && strstr(C.msg, "counting down"));
 			C.countdown = 0;
@@ -602,9 +644,28 @@ void test_ui(void)
 			CHECK(!strcmp(ui_sk_shown[4].label, "Goto line") && ui_sk_shown[4].on != SK_OFF);
 			CHECK(!strcmp(ui_sk_shown[5].label, "Coolant") && (ui_sk_shown[5].on == SK_OFF) == !SET.out_flood);
 			U.screen = SCR_SETTINGS; ui_render(&fb);            /* a page without second functions: only F7 changes */
-			CHECK(ui_sk_alt == 0x40);
+			CHECK(ui_sk_alt == 0x58);                           /* and F4, F5: the factory reset, the restore */
 			U.screen = SCR_JOG; ui_render(&fb);                 /* Jog: Home and Drives stay what they are */
 			CHECK(!(ui_sk_alt & 1) && !(ui_sk_alt & 4) && (ui_sk_alt & 2) && (ui_sk_alt & 0x20));
+			/* Jog: F5 walks through the work offsets, the same way with Shift (so the key is not
+			 * orange there); the matrix in the bottom-right pane shows all of them. The setup pane
+			 * has three fields, none of them the WCS */
+			CHECK(!(ui_sk_alt & 0x10) && !strcmp(ui_sk_shown[4].label, "WCS"));
+			{
+				int w0 = WD.active;
+				U.shift = false; ui_key(K_F5); CHECK(WD.active == (w0 + 1) % NWCS && strstr(C.msg, "Touch-off now sets"));
+				U.shift = true; ui_key(K_F5); CHECK(WD.active == (w0 + 2) % NWCS);
+				for (int i = 0; i < NWCS - 2; i++) ui_key(K_F5);
+				CHECK(WD.active == w0);                             /* round once */
+				U.pane[SCR_JOG] = 1; U.jog_field = 0;
+				for (int i = 0; i < 5; i++) ui_key(K_YM);
+				CHECK(U.jog_field == 2);
+				ui_key(K_YP); CHECK(U.jog_field == 1);
+				U.jog_field = 2; ui_key(K_XP); CHECK(WD.active == w0);
+				U.jog_field = 0; U.pane[SCR_JOG] = 0;
+				WD.active = 2; C.msg[0] = 0; ui_render(&fb); snap("18a_jog_wcs_matrix");
+				WD.active = w0; workdata_save(C.wd_path); C.msg[0] = 0;
+			}
 			U.screen = SCR_RUN; U.shift = false;
 			ui_key(K_F1);
 			CHECK(C.m == M_RUN && C.run_mode == ARM_TRYCUT);
@@ -624,11 +685,14 @@ void test_ui(void)
 			 * file does not load, the WCS menu does not open - all greyed out, all still say why */
 			U.screen = SCR_WORK; U.pane[SCR_WORK] = 0; ui_render(&fb); snap("16a_work_running");
 			CHECK(!strcmp(ui_sk_shown[3].label, "In job") && ui_sk_shown[3].on == SK_OFF);
-			CHECK(!strcmp(ui_sk_shown[4].label, "Clear") && ui_sk_shown[4].on == SK_OFF);
+			CHECK(!ui_sk_shown[4].label);                       /* Clear is on the Shift layer */
 			CHECK(!strcmp(ui_sk_shown[5].label, "Probe") && ui_sk_shown[5].on != SK_OFF);
-			C.msg[0] = 0; ui_key(K_F5); CHECK(strstr(C.msg, "Program running"));
+			C.msg[0] = 0; ui_key(K_F4); CHECK(strstr(C.msg, "Program running"));
 			U.shift = true; ui_render(&fb);
 			CHECK(!strcmp(ui_sk_shown[3].label, "Job") && ui_sk_shown[3].on == SK_OFF);
+			CHECK(!strcmp(ui_sk_shown[4].label, "Clear") && ui_sk_shown[4].on == SK_OFF && !strcmp(ui_sk_shown[1].label, "Pause"));
+			C.msg[0] = 0; ui_key(K_F5); CHECK(!ui_asking() && strstr(C.msg, "Program running"));
+			U.shift = true;
 			U.shift = false;
 			U.screen = SCR_RUN; U.pane[SCR_RUN] = 0;
 			C.msg[0] = 0; ui_key(K_SEL); CHECK(!U.wcssel && strstr(C.msg, "Change the WCS when idle"));
@@ -793,13 +857,13 @@ void test_ui(void)
 			CHECK(C.m == M_IDLE);
 			C.resume_line = -1; C.work_done = -1;
 
-			/* a fresh start with the Program pane's cursor on another line than the start: it
-			 * stays, browsing; with the cursor on the picked resume line it goes to the toolpath */
+			/* a fresh start always goes to the toolpath, following - also with the Program pane's
+			 * cursor on another line (owner 2026-12-10); only a Start from Hold may stay browsing */
 			act(C_LOAD, &ld, SRC_PANEL);
 			U.pane[SCR_RUN] = 1; U.prog_line = 40;
 			ui_render(&fb);
 			ui_key(K_F1);
-			CHECK(C.m == M_RUN && ui_pane() == 1 && U.run_nav && U.prog_line == 40);
+			CHECK(C.m == M_RUN && ui_pane() == 0 && !U.run_nav && run_following());
 			ui_key(K_F2); fx_run(300); ui_key(K_F2);
 			CHECK(C.m == M_IDLE);
 			fx_until_idle(5000);
@@ -875,7 +939,7 @@ void test_ui(void)
 			CHECK(act(C_DRIVES_OFF, NULL, SRC_PANEL) && C.m == M_OFF);
 			C.msg[0] = 0; ui_render(&fb); snap("16b_jog_drives_off");
 			CHECK(ui_sk_shown[0].on == SK_OFF && ui_sk_shown[1].on == SK_OFF && ui_sk_shown[5].on == SK_OFF);
-			CHECK(!strcmp(ui_sk_shown[2].label, "Reset") && ui_sk_shown[2].on != SK_OFF);   /* F3: drives on */
+			CHECK(!strcmp(ui_sk_shown[2].label, "Drives") && ui_sk_shown[2].on != SK_OFF);   /* F3: drives on */
 			CHECK(ui_sk_shown[3].on != SK_OFF && ui_sk_shown[4].on != SK_OFF);   /* Step and WCS still work */
 			ui_key(K_F1); CHECK(!U.homesel && strstr(C.msg, "Drives are off"));
 			U.shift = true; ui_render(&fb);
@@ -905,7 +969,7 @@ void test_ui(void)
 			U.pane[SCR_RUN] = 0;
 			/* E-stop: Reset only says "release it", so it is greyed out as well */
 			SIM.ext_estop = true; fx_run(30); ui_render(&fb);
-			CHECK(C.m == M_ESTOP && !strcmp(ui_sk_shown[2].label, "Reset") && ui_sk_shown[2].on == SK_OFF && ui_sk_shown[0].on == SK_OFF);
+			CHECK(C.m == M_ESTOP && !strcmp(ui_sk_shown[2].label, "E-stop") && ui_sk_shown[2].on == SK_OFF && ui_sk_shown[0].on == SK_OFF);
 			SIM.ext_estop = false; fx_run(30);
 			CHECK(C.m == M_IDLE);
 			/* no program: Start is refused; with Shift too ("from line"), and so is Goto line */
@@ -919,14 +983,237 @@ void test_ui(void)
 			/* keys that do nothing where the cursor is: F1-F5 in the probe list, Edit in the
 			 * list of setting categories */
 			U.screen = SCR_WORK; U.pane[SCR_WORK] = 1; ui_render(&fb);
-			for (int i = 0; i < 5; i++) CHECK(ui_sk_shown[i].on == SK_OFF);
+			for (int i = 0; i < 5; i++) CHECK(!ui_sk_shown[i].label || ui_sk_shown[i].on == SK_OFF);
 			U.pane[SCR_WORK] = 0; ui_render(&fb);
-			CHECK(ui_sk_shown[0].on != SK_OFF && ui_sk_shown[1].on != SK_OFF && ui_sk_shown[4].on != SK_OFF);
+			CHECK(ui_sk_shown[0].on != SK_OFF && !ui_sk_shown[1].label && !ui_sk_shown[4].label);
+			/* Work table: "From pos" and "Clear" overwrite an offset. Not on the plain layer (F2 is
+			 * Pause elsewhere): Shift + F2 / F5, and they ask, naming the old and the new value */
+			{
+				wcs_t k0 = WD.wcs[3];
+				WD.wcs[3].off[0] = 11; WD.wcs[3].off[1] = 22; WD.wcs[3].off[2] = -3;
+				U.wcs_row = 3; U.wcs_col = 1;
+				ui_key(K_F2); ui_key(K_F5); ui_key(K_F2);       /* plain: nothing */
+				CHECK(!ui_asking() && WD.wcs[3].off[0] == 11 && WD.wcs[3].off[1] == 22 && WD.wcs[3].off[2] == -3);
+				U.shift = true; ui_render(&fb);
+				CHECK(!strcmp(ui_sk_shown[1].label, "From pos") && !strcmp(ui_sk_shown[4].label, "Clear") && (ui_sk_alt & 2) && (ui_sk_alt & 0x10));
+				ui_key(K_F2);
+				CHECK(ui_asking() && WD.wcs[3].off[1] == 22);
+				ui_render(&fb); snap("19a_work_from_pos_ask");
+				for (int i = 0; i < 6; i++) CHECK(!ui_sk_shown[i].label);
+				ui_key(K_F2);                                   /* the same key again: no */
+				CHECK(!ui_asking() && WD.wcs[3].off[1] == 22 && strstr(C.msg, "Nothing changed"));
+				U.shift = true; ui_key(K_F2); ui_key(K_ENTER);  /* yes */
+				CHECK(!ui_asking() && WD.wcs[3].off[1] == C.mo.pos[1] && WD.wcs[3].off[0] == 11);
+				U.shift = true; ui_key(K_F5);
+				CHECK(ui_asking() && WD.wcs[3].off[0] == 11);
+				ui_render(&fb); snap("19b_work_clear_ask");
+				ui_key(K_CANCEL); CHECK(!ui_asking() && WD.wcs[3].off[0] == 11);
+				U.shift = true; ui_key(K_F5); U.screen = SCR_RUN; ui_render(&fb); U.screen = SCR_WORK;   /* goes with the screen */
+				CHECK(!ui_asking());
+				ui_key(K_ENTER); U.ed.on = false; CHECK(WD.wcs[3].off[0] == 11);
+				U.shift = true; ui_key(K_F5); ui_key(K_ENTER);
+				CHECK(WD.wcs[3].off[0] == 0 && WD.wcs[3].off[1] == 0 && WD.wcs[3].off[2] == 0 && strstr(C.msg, "G57 cleared"));
+				WD.wcs[3] = k0; workdata_save(C.wd_path); U.wcs_row = 0; U.wcs_col = 0; C.msg[0] = 0;
+			}
 			int sp0 = U.pane[SCR_SETTINGS];
 			U.screen = SCR_SETTINGS; U.pane[SCR_SETTINGS] = 0; ui_render(&fb);
 			CHECK(!strcmp(ui_sk_shown[2].label, "Edit") && ui_sk_shown[2].on == SK_OFF && ui_sk_shown[0].on != SK_OFF);
 			U.pane[SCR_SETTINGS] = sp0;
 			U.screen = SCR_RUN; U.pane[SCR_RUN] = 0; C.msg[0] = 0;
+
+			/* Settings (owner 2026-12-10, after every setting went to the factory defaults on one
+			 * press of F2, the key that is Pause elsewhere): F2 is nothing there. The reset is
+			 * Shift + F4, asks, takes Enter only, and keeps the old settings in a dated file */
+			static settings_t keep;
+			memcpy(&keep, &SET, sizeof SET);
+			SET.ax[0].steps_per_mm = 400;                       /* not the default (2000) */
+			static settings_t mine;
+			memcpy(&mine, &SET, sizeof SET);
+			U.screen = SCR_SETTINGS; U.pane[SCR_SETTINGS] = 1; U.item = 0; ui_render(&fb);
+			CHECK(!strcmp(ui_sk_shown[0].label, "Save") && ui_sk_shown[0].on != SK_OFF);
+			CHECK(!ui_sk_shown[1].label);                       /* F2: nothing */
+			ui_key(K_F2); ui_key(K_F2);
+			CHECK(!memcmp(&mine, &SET, sizeof SET) && !set_asking());
+			U.shift = true; ui_render(&fb);
+			CHECK(!strcmp(ui_sk_shown[3].label, "Factory") && ui_sk_shown[3].on != SK_OFF && (ui_sk_alt & 8));
+			/* three presses of three keys: Shift + F4 "Are you sure?", Enter "Are you really sure?",
+			 * then (after its first second) Modify. Anything else at either box is "no" */
+			ui_key(K_F4);
+			CHECK(set_ask_step() == 1 && !memcmp(&mine, &SET, sizeof SET));
+			ui_render(&fb); snap("17a_settings_factory_ask");
+			for (int i = 0; i < 6; i++) CHECK(!ui_sk_shown[i].label);
+			ui_key(K_F2);                                       /* any key but Enter: no */
+			CHECK(!set_asking() && !memcmp(&mine, &SET, sizeof SET) && strstr(C.msg, "Nothing reset"));
+			static const pkey_t NO1[] = { K_F1, K_F3, K_F4, K_CANCEL, K_SHIFT, K_XP, K_MODE, K_F7, K_MOD, K_SEL, K_TAB };
+			for (size_t i = 0; i < ARRAY_LEN(NO1); i++) {
+				U.screen = SCR_SETTINGS; U.shift = true; ui_key(K_F4);
+				CHECK(set_ask_step() == 1);
+				C.msg[0] = 0; ui_key(NO1[i]);
+				CHECK(!set_asking() && U.screen == SCR_SETTINGS && !U.pagesel && !memcmp(&mine, &SET, sizeof SET) && strstr(C.msg, "Nothing reset"));
+			}
+			static const pkey_t NO2[] = { K_F1, K_F2, K_F3, K_F4, K_ENTER, K_CANCEL, K_SHIFT, K_XP, K_MODE, K_F7, K_SEL, K_TAB };
+			for (size_t i = 0; i < ARRAY_LEN(NO2); i++) {
+				U.screen = SCR_SETTINGS; U.shift = true; ui_key(K_F4); ui_key(K_ENTER);
+				CHECK(set_ask_step() == 2);
+				fx_run(1100);
+				if (i == 0) { ui_render(&fb); snap("17c_settings_factory_ask2"); for (int j = 0; j < 6; j++) CHECK(!ui_sk_shown[j].label); }
+				C.msg[0] = 0; ui_key(NO2[i]);
+				CHECK(!set_asking() && U.screen == SCR_SETTINGS && !U.pagesel && !memcmp(&mine, &SET, sizeof SET) && strstr(C.msg, "Nothing reset"));
+			}
+			/* the second box is deaf for its first second: Enter bouncing, or Modify at once, does
+			 * nothing - not even "no" */
+			U.shift = true; ui_key(K_F4); ui_key(K_ENTER); ui_key(K_ENTER); ui_key(K_MOD); ui_key(K_MOD);
+			CHECK(set_ask_step() == 2 && !memcmp(&mine, &SET, sizeof SET));
+			fx_run(1100); ui_key(K_CANCEL);
+			CHECK(!set_asking() && !memcmp(&mine, &SET, sizeof SET));
+			/* hammering one key never resets: Shift + F4 three times, F4, Enter, Modify three times */
+			U.pane[SCR_SETTINGS] = 0;
+			for (int i = 0; i < 3; i++) { ui_key(K_SHIFT); ui_key(K_F4); fx_run(1100); }
+			CHECK(!memcmp(&mine, &SET, sizeof SET));
+			ui_key(K_CANCEL); U.shift = false;
+			CHECK(!set_asking());
+			for (int i = 0; i < 3; i++) { ui_key(K_F4); fx_run(1100); }
+			CHECK(!set_asking() && !memcmp(&mine, &SET, sizeof SET));
+			U.pane[SCR_SETTINGS] = 0;
+			for (int i = 0; i < 3; i++) { ui_key(K_ENTER); fx_run(1100); U.ed.on = false; ui_key(K_CANCEL); U.pane[SCR_SETTINGS] = 0; }
+			CHECK(!set_asking() && SET.ax[0].steps_per_mm == 400);
+			for (int i = 0; i < 3; i++) { ui_key(K_MOD); fx_run(1100); U.ed.on = false; ui_key(K_CANCEL); U.pane[SCR_SETTINGS] = 0; }
+			CHECK(!set_asking() && SET.ax[0].steps_per_mm == 400);
+			memcpy(&SET, &mine, sizeof SET);
+			U.shift = true; ui_key(K_F4);                       /* a box goes with the screen */
+			U.screen = SCR_RUN; ui_render(&fb); U.screen = SCR_SETTINGS; U.pane[SCR_SETTINGS] = 0;
+			CHECK(!set_asking());
+			U.shift = true; ui_key(K_F4); ui_key(K_ENTER);      /* ... and after 30 s */
+			fx_run(31000); ui_render(&fb);
+			CHECK(!set_asking());
+			ui_key(K_MOD); U.ed.on = false; ui_key(K_CANCEL); U.pane[SCR_SETTINGS] = 0;
+			CHECK(SET.ax[0].steps_per_mm == 400);
+			memcpy(&SET, &mine, sizeof SET);
+			U.item = 0; U.shift = true; ui_key(K_F4); CHECK(set_ask_step() == 1);
+			ui_key(K_ENTER); CHECK(set_ask_step() == 2);
+			fx_run(1100);
+			ui_key(K_MOD);                                      /* yes */
+			CHECK(!set_asking() && SET.ax[0].steps_per_mm == 2000 && strstr(C.msg, "before-defaults-"));
+			{
+				const char *nm = strstr(C.msg, "kept in ");     /* the old settings are in that file */
+				char line[128]; bool had = false;
+				FILE *bf = nm ? fopen(nm + 8, "r") : NULL;
+				CHECK(bf != NULL);
+				while (bf && fgets(line, sizeof line, bf)) had = had || !strncasecmp(line, "axis.x.steps=400", 16);
+				if (bf) fclose(bf);
+				CHECK(had);
+				if (nm) remove(nm + 8);
+			}
+			memcpy(&SET, &keep, sizeof SET); settings_save(C.cfg_path); ctl_apply_axis_config();
+
+			/* Restore (Shift + F5): the dated backups next to the settings file, newest first, with
+			 * how many settings differ. Enter asks once; yes saves the current settings first, then
+			 * loads the file over the defaults */
+			{
+				glob_t g;
+				char pat[300], b1[300], b2[300], b3[300];
+				snprintf(pat, sizeof pat, "%s.before-*", C.cfg_path);
+				if (!glob(pat, 0, NULL, &g)) { for (size_t i = 0; i < g.gl_pathc; i++) remove(g.gl_pathv[i]); globfree(&g); }
+				/* the fixture sets values a settings file cannot hold (they are limited on load):
+				 * start from settings as a file gives them, so that only what the test changes differs */
+				settings_save("t_norm.cfg"); settings_defaults(&SET); settings_load("t_norm.cfg"); remove("t_norm.cfg");
+				U.screen = SCR_SETTINGS; U.pane[SCR_SETTINGS] = 1; U.item = 0;
+				C.msg[0] = 0; U.shift = true; ui_key(K_F5);
+				CHECK(strstr(C.msg, "No settings backup found"));
+				snprintf(b1, sizeof b1, "%s.before-defaults-20260101-000000", C.cfg_path);
+				snprintf(b2, sizeof b2, "%s.before-restore-20260102-000000", C.cfg_path);
+				snprintf(b3, sizeof b3, "%s.before-defaults-20260103-000000", C.cfg_path);
+				double st0 = SET.ax[0].steps_per_mm, js0 = SET.jog_speed;
+				SET.ax[0].steps_per_mm = st0 + 100; SET.jog_speed = js0 + 1; settings_save(b1);   /* oldest: 2 differ, an axis one */
+				SET.ax[0].steps_per_mm = st0; settings_save(b2);                                  /* 1 differs */
+				SET.jog_speed = js0;
+				{ FILE *f = fopen(b3, "w"); if (f) { fprintf(f, "jog.speed=7\nno.such.key=3\n"); fclose(f); } }   /* newest: one key only */
+				struct utimbuf u1 = { 1000000, 1000000 }, u2 = { 2000000, 2000000 }, u3 = { 3000000, 3000000 };
+				utime(b1, &u1); utime(b2, &u2); utime(b3, &u3);
+				static settings_t now;
+				memcpy(&now, &SET, sizeof SET);
+				U.shift = true; ui_render(&fb);
+				CHECK(!strcmp(ui_sk_shown[4].label, "Restore") && ui_sk_shown[4].on != SK_OFF && (ui_sk_alt & 0x10));
+				ui_key(K_F5);
+				ui_render(&fb); snap("20a_settings_restore_list");
+				CHECK(!ui_sk_shown[0].label && !ui_sk_shown[3].label && !strcmp(ui_sk_shown[4].label, "Restore") && ui_sk_shown[4].on == 1);
+				ui_key(K_YM);                                   /* the second: saved before a restore, 1 differs */
+				ui_key(K_ENTER);
+				CHECK(ui_asking() && !memcmp(&now, &SET, sizeof SET));
+				ui_render(&fb); snap("20b_settings_restore_ask");
+				ui_key(K_F1);                                   /* no */
+				CHECK(!ui_asking() && !memcmp(&now, &SET, sizeof SET) && strstr(C.msg, "Nothing changed"));
+				ui_key(K_ENTER); ui_key(K_ENTER);               /* yes */
+				CHECK(SET.jog_speed == js0 + 1 && SET.ax[0].steps_per_mm == st0);
+				CHECK(strstr(C.msg, "1 settings restored") && !strstr(C.msg, "HOME AGAIN") && strstr(C.msg, "before-restore-"));
+				{
+					const char *nm = strstr(C.msg, "Before: ");   /* the settings from before are in that file */
+					char line[128]; bool had = false;
+					FILE *bf = nm ? fopen(nm + 8, "r") : NULL;
+					CHECK(bf != NULL);
+					char want[64]; snprintf(want, sizeof want, "jog.speed=%.6g", js0);
+					while (bf && fgets(line, sizeof line, bf)) had = had || !strncmp(line, want, strlen(want));
+					if (bf) fclose(bf);
+					CHECK(had);
+				}
+				U.shift = true; ui_key(K_F5);                   /* the oldest (now the last of four): the axis one */
+				for (int i = 0; i < 6; i++) ui_key(K_YM);
+				ui_key(K_ENTER); ui_key(K_ENTER);
+				CHECK(SET.ax[0].steps_per_mm == st0 + 100 && strstr(C.msg, "HOME AGAIN"));
+				/* a file with one key and an unknown one: everything else takes its default */
+				fx_run(1500);
+				utime(b3, &(struct utimbuf){ 4000000000u, 4000000000u });   /* the newest again */
+				U.shift = true; ui_key(K_F5); ui_key(K_ENTER); ui_key(K_ENTER);
+				CHECK(SET.jog_speed == 7 && SET.ax[0].steps_per_mm == 2000 && strstr(C.msg, "settings restored"));
+				/* the list closes with F5, Cancel, and the screen */
+				static settings_t then;
+				memcpy(&then, &SET, sizeof SET);
+				U.shift = true; ui_key(K_F5); ui_key(K_F5); ui_key(K_ENTER); U.ed.on = false; ui_key(K_CANCEL);
+				CHECK(!ui_asking() && !memcmp(&then, &SET, sizeof SET));
+				if (!glob(pat, 0, NULL, &g)) { CHECK(g.gl_pathc >= 4);   /* b1-b3 and the backups (two in one second share a name) */ for (size_t i = 0; i < g.gl_pathc; i++) remove(g.gl_pathv[i]); globfree(&g); }
+				memcpy(&SET, &keep, sizeof SET); settings_save(C.cfg_path); ctl_apply_axis_config();
+			}
+			U.pane[SCR_SETTINGS] = sp0; U.screen = SCR_RUN; C.msg[0] = 0; C.msg_ms = 0;
+
+			/* the walk: idle, running, on hold. And F1 on Settings is Save in each of them -
+			 * greyed out and refused while the program runs, working on hold */
+			act(C_LOAD, &ld, SRC_PANEL);
+			fx_until_idle(5000);
+			U.screen = SCR_RUN; U.pane[SCR_RUN] = 0; U.prog_line = 0; ui_render(&fb);
+			{ char mp[300]; snprintf(mp, sizeof mp, "%s.moves", C.wd_path); remove(mp); }   /* Custom moves starts empty */
+			CHECK(C.m == M_IDLE && walk_dead_keys(M_IDLE) > 10);
+			ui_key(K_F1); fx_run(300); ui_render(&fb);
+			CHECK(C.m == M_RUN);
+			CHECK(walk_dead_keys(M_RUN) > 20);
+			U.screen = SCR_SETTINGS; ui_render(&fb); snap("17b_settings_running");
+			CHECK(!strcmp(ui_sk_shown[0].label, "Save") && ui_sk_shown[0].on == SK_OFF);
+			CHECK(!strcmp(ui_sk_shown[1].label, "Pause") && !strcmp(ui_sk_shown[2].label, "Stop") && ui_sk_shown[2].on == SK_OFF);
+			ui_key(K_F1); CHECK(C.m == M_RUN && strstr(C.msg, "Saving is not possible while a program runs"));
+			U.shift = true; ui_render(&fb);
+			CHECK(!strcmp(ui_sk_shown[3].label, "Factory") && ui_sk_shown[3].on == SK_OFF);
+			ui_key(K_F4); CHECK(!set_asking() && strstr(C.msg, "only while the machine is idle"));
+			U.shift = true; ui_render(&fb);
+			CHECK(!strcmp(ui_sk_shown[4].label, "Restore") && ui_sk_shown[4].on == SK_OFF);
+			C.msg[0] = 0; ui_key(K_F5); ui_render(&fb);
+			CHECK(strstr(C.msg, "only while the machine is idle") && !strcmp(ui_sk_shown[4].label, "Hint"));
+			ui_key(K_F2);                                       /* Pause, from the Settings screen */
+			for (int i = 0; i < 300 && C.m != M_HOLD; i++) fx_run(10);
+			fx_run(300); ui_render(&fb);
+			CHECK(C.m == M_HOLD && U.screen == SCR_SETTINGS);
+			CHECK(!strcmp(ui_sk_shown[0].label, "Save") && ui_sk_shown[0].on != SK_OFF && !strcmp(ui_sk_shown[1].label, "Stop"));
+			/* F3 reads what it does: on a paused program it goes back to line 1 - Reset; a macro
+			 * armed or a remote start counting down it only stops - Stop */
+			CHECK(!strcmp(ui_sk_shown[2].label, "Reset") && strstr(ui_sk_shown[2].sub, "line 1"));
+			C.msg[0] = 0; ui_key(K_F1);
+			CHECK(C.m == M_HOLD && strstr(C.msg, "Settings saved"));   /* not Start: the run stays on hold */
+			U.shift = true; ui_key(K_F4); CHECK(!set_asking());  /* no factory reset under a paused program */
+			CHECK(walk_dead_keys(M_HOLD) > 20);
+			CHECK(C.m == M_HOLD);
+			U.screen = SCR_RUN; U.pane[SCR_RUN] = 0;
+			ui_key(K_F2);                                       /* Stop */
+			fx_until_idle(5000);
+			CHECK(C.m == M_IDLE);
+			C.resume_line = -1; C.work_done = -1; U.prog_line = 0; C.msg[0] = 0;
 		}
 		SET.remote_start = rs0;
 		C.armed = armed0; U.view.iso = iso0; U.view.saver = sav0;
