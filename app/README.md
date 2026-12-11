@@ -62,7 +62,7 @@ share) and `/udisk-sda1`, `/udisk-sda` (USB).
 | Item | Effect on the real machine | Where |
 |---|---|---|
 | ~~Move-done acknowledge~~ **solved**: `0x67` is a motion watchdog. Motion verified step-exact on the unit (0 faults, Reset overrun ≤ 1 mm) | — | [docs/fpga-motion.md](../docs/fpga-motion.md) |
-| Blocks play back to back (burst mode removed 2026-11-02); no motor tested yet | Check smoothness with a real stepper | `core/motion.c` emit_block() |
+| ~~Smoothness with real steppers~~ **tested**: blocks play back to back (burst mode removed 2026-11-02) and run smoothly with the drives connected, in jogs and in CAM programs of 66 000 lines | — | `core/motion.c` emit_block() |
 | FPGA ceiling ~40 000 steps/s (1200 mm/min here) | Max speed | `hal/fpga.h` FPGA_MAX_SPS |
 | `0x04 = 4` mid-move holds the axis until power-off (burst mode; untested with blocks) | Never used by the app | docs/fpga-motion.md |
 | Vendor home offset `#214/#215` semantics | Ours: "position at switch" (default 0) + back-off | `core/settings.c` |
