@@ -29,7 +29,7 @@ typedef struct {
 	float zclear;                /* highest work Z of its own moves: not of G53 / G28 / G30, those name the machine (the lift before a start) */
 	float mlo[3], mhi[3];        /* ... of every move, rapids included (soft/bench limit check) */
 	double est_s;                /* run time at 100 %, margin included (core/estimate.h); 0 until est_cum is there */
-	float *est_cum;              /* seconds before each line, per override level: [line * EST_NLV + level];
+	float *est_cum;              /* seconds before each line, per override level: [line * EST_COLS + level], and its rapid part [line * EST_COLS + EST_RAPID];
 	                                NULL while it is still being worked out */
 	float *exact_cum;            /* seconds before each line at 100 %, from replaying the program through
 	                                the real motion executor (dry): exact; NULL until that is done */

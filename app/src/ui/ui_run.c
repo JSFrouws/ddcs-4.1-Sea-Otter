@@ -14,7 +14,7 @@ void dro_row(fb_t *fb, int x, int y, int w, int a, const font_t *big)
 	fmt_pos(b, sizeof b, ctl_work(a));
 	fmt_pos(m, sizeof m, C.mo.pos[a]);
 	int ly = y + (big->height - 26) / 2 + 2;
-	if (a < 3 && ui_jog_free()) ui_balloon(fb, x + 12 + gfx_text_w(&font_20, (char[]){ AXIS_CH[a], 0 }) / 2, ly + font_20.height / 2, 13, a, &font_20);
+	if (ui_jog_free()) ui_balloon(fb, x + 12 + gfx_text_w(&font_20, (char[]){ AXIS_CH[a], 0 }) / 2, ly + font_20.height / 2, 13, a, &font_20);
 	else gfx_text(fb, &font_20, x + 12, ly, COL_CYAN, (char[]){ AXIS_CH[a], 0 });
 	/* simulation: the coordinates are fictitious - orange, so nobody takes them for the machine */
 	gfx_text_r(fb, big, x + w - 92, y, C.mo.dry ? COL_AMBER : COL_TXT, b);
@@ -23,7 +23,7 @@ void dro_row(fb_t *fb, int x, int y, int w, int a, const font_t *big)
 
 void ui_balloon(fb_t *fb, int cx, int cy, int r, int axis, const font_t *fn)
 {
-	static const uint16_t c[3] = { COL_AX_X, COL_AX_Y, COL_AX_Z };
+	static const uint16_t c[NAXES] = { COL_AX_X, COL_AX_Y, COL_AX_Z, COL_AX_A };
 	char s[2] = { AXIS_CH[axis], 0 };
 	gfx_disc(fb, cx, cy, r, c[axis]);
 	gfx_text_c(fb, fn, cx, cy - fn->height / 2, COL_BG1, s);

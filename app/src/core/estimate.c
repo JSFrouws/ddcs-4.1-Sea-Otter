@@ -20,10 +20,10 @@ typedef struct { struct plan p; int line; double vj2, vr2[EST_NLV], vb2[EST_NLV]
 
 typedef struct {
 	int nlines;
-	/* the result, filled as the time is booked (lines come in order): cum[i * EST_NLV + k] =
+	/* the result, filled as the time is booked (lines come in order): cum[i * EST_COLS + k] =
 	 * seconds before line i at level k - so finishing costs nothing (a prefix sum over 64 000
 	 * lines at the end took 40-50 ms in one tick on the unit) */
-	float *cum; int filled[EST_NLV]; double run[EST_NLV];
+	float *cum; int filled[EST_COLS]; double run[EST_COLS];
 	seg_t *w; int n;
 	double pos[NAXES];
 	bool prev_line;                   /* the move before this one was a line (no stop in between) */
@@ -33,7 +33,7 @@ typedef struct {
 
 static void book(est_t *e, int k, int line, double t)
 {
-	while (e->filled[k] < line) e->cum[(size_t)++e->filled[k] * EST_NLV + k] = (float)e->run[k];
+	while (e->filled[k] < line) e->cum[(size_t)++e->filled[k] * EST_COLS + k] = (float)e->run[k];
 	e->run[k] += t;
 }
 
@@ -81,7 +81,9 @@ static void flush(est_t *e, bool stop)
 		for (int i = 0; i < done; i++) {
 			const seg_t *s = &e->w[i];
 			double v1 = i + 1 < n ? sqrt(e->w[i + 1].ve2[k]) : 0;
-			book(e, k, s->line, seg_time(v0, v1, sqrt(s->vr2[k]), s->p.aplan, s->p.len));
+			double t = seg_time(v0, v1, sqrt(s->vr2[k]), s->p.aplan, s->p.len);
+			book(e, k, s->line, t);
+			if (!k && s->p.rapid) book(e, EST_RAPID, s->line, t);   /* the rapids' share: their own override */
 			v0 = v1;
 		}
 	}
@@ -105,7 +107,7 @@ static est_t *est_begin(int nlines, const double start[NAXES])
 	if (!e) return NULL;
 	e->nlines = nlines;
 	e->w = malloc(sizeof(seg_t) * WIN);
-	e->cum = calloc(((size_t)nlines + 1) * EST_NLV, sizeof(float));
+	e->cum = calloc(((size_t)nlines + 1) * EST_COLS, sizeof(float));
 	if (!e->w || !e->cum) { est_free(e); return NULL; }
 	memcpy(e->pos, start, sizeof e->pos);
 	return e;
@@ -143,13 +145,13 @@ static void est_end(est_t *e, program_t *p)
 {
 	flush(e, true);
 	int n = e->nlines;
-	for (int k = 0; k < EST_NLV; k++) {                    /* the lines after the last move */
-		while (e->filled[k] < n) e->cum[(size_t)++e->filled[k] * EST_NLV + k] = (float)e->run[k];
-		e->cum[(size_t)n * EST_NLV + k] = (float)e->run[k];
+	for (int k = 0; k < EST_COLS; k++) {                   /* the lines after the last move */
+		while (e->filled[k] < n) e->cum[(size_t)++e->filled[k] * EST_COLS + k] = (float)e->run[k];
+		e->cum[(size_t)n * EST_COLS + k] = (float)e->run[k];
 	}
 	free(p->est_cum);
 	p->est_cum = e->cum; e->cum = NULL;                    /* handed over: visible from now on */
-	p->est_s = p->est_cum[(size_t)n * EST_NLV] * EST_MARGIN + EST_MARGIN_S;
+	p->est_s = p->est_cum[(size_t)n * EST_COLS] * EST_MARGIN + EST_MARGIN_S;
 	est_free(e);
 }
 
@@ -304,22 +306,31 @@ void est_settle(void)
 	prefix_run(p, -1);
 }
 
-/* the model's time for lines [a, b) at override ov % */
-static double model_span(const program_t *p, int a, int b, int ov)
+/* the rapid override that goes with feed override ov: the one set on its own, else linked */
+static int rapid_for(int ov) { return C.mo.rapid_free ? C.mo.rapid_ov : rapid_override(ov); }
+
+/* the model's time for lines [a, b) at feed override ov % and rapid override rov %: the
+ * rapids' share is scaled by the rapid override, the rest by the feed override */
+static double model_span(const program_t *p, int a, int b, int ov, int rov)
 {
 	int n = p->nlines;
 	a = a < 0 ? 0 : a > n ? n : a;
 	b = b < a ? a : b > n ? n : b;
 	double T[EST_NLV];
-	for (int k = 0; k < EST_NLV; k++) T[k] = (double)p->est_cum[(size_t)b * EST_NLV + k] - p->est_cum[(size_t)a * EST_NLV + k];
+	double R = (double)p->est_cum[(size_t)b * EST_COLS + EST_RAPID] - p->est_cum[(size_t)a * EST_COLS + EST_RAPID];
+	for (int k = 0; k < EST_NLV; k++) {                   /* the feed part at each level */
+		T[k] = (double)p->est_cum[(size_t)b * EST_COLS + k] - p->est_cum[(size_t)a * EST_COLS + k] - R;
+		if (T[k] < 0) T[k] = 0;
+	}
+	double rt = R * 100.0 / (rov < 1 ? 1 : rov > 100 ? 100 : rov);   /* rapids: 1 / their override */
 	double f = ov / 100.0;
-	if (f <= LV[0]) return T[0] / f;                     /* everything (rapids too) slower */
-	if (f >= LV[EST_NLV - 1]) return T[EST_NLV - 1];      /* above the top level: that level's time (over) */
+	if (f <= LV[0]) return T[0] / f + rt;                /* the feed moves slower */
+	if (f >= LV[EST_NLV - 1]) return T[EST_NLV - 1] + rt; /* above the top level: that level's time (over) */
 	int i = 0;
 	while (f > LV[i + 1]) i++;
 	double x = 1 / f, x0 = 1 / LV[i], x1 = 1 / LV[i + 1];
 	double w = (x - x1) / (x0 - x1);
-	return w * T[i] + (1 - w) * T[i + 1];
+	return w * T[i] + (1 - w) * T[i + 1] + rt;
 }
 
 /* exact at 100 % once the replay is done, the model's override factor on top of it */
@@ -329,11 +340,12 @@ double est_span(const program_t *p, int a, int b, int ov)
 	int n = p->nlines;
 	a = a < 0 ? 0 : a > n ? n : a;
 	b = b < a ? a : b > n ? n : b;
-	double m = model_span(p, a, b, ov);
+	int rov = rapid_for(ov);
+	double m = model_span(p, a, b, ov, rov);
 	if (!p->exact_cum) return m;
 	double x = (double)p->exact_cum[b] - p->exact_cum[a];
-	if (ov == 100) return x;
-	double m100 = model_span(p, a, b, 100);
+	if (ov == 100 && rov == 100) return x;
+	double m100 = model_span(p, a, b, 100, 100);
 	return m100 > 1e-9 ? x * m / m100 : m;
 }
 
@@ -476,12 +488,19 @@ static void prefix_update(const program_t *p)
 	PW.n = 0; PW.met_line = -1; PW.stage = 1;
 }
 
+/* the beginning is mostly travel: the rapid override if it is set on its own, else the feed's (as it was) */
+static double pfx_factor(int ov)
+{
+	int o = C.mo.rapid_free ? (C.mo.rapid_ov < 1 ? 1 : C.mo.rapid_ov) : ov;
+	return o == 100 ? 1.0 : 100.0 / o;
+}
+
 /* idle: what the start adds (or saves) */
 static double start_correction(const program_t *p, int ov)
 {
 	prefix_update(p);
 	if (!PFX.valid) return 0;
-	return (PFX.tP - PFX.tS) * (ov == 100 ? 1.0 : 100.0 / ov);   /* the beginning is mostly travel */
+	return (PFX.tP - PFX.tS) * pfx_factor(ov);          /* the beginning is mostly travel */
 }
 
 /* running: the line in progress takes the longer of its estimate and what the move in
@@ -491,7 +510,7 @@ static double current_line(const program_t *p, int line, int ov)
 	double est = est_span(p, line, line + 1, ov), left = 0;
 	const motion_t *m = &C.mo;
 	if (m->active && m->op.kind == OP_LINE) {
-		double f = ov / 100.0, v = fmin(m->cur.vnom * (m->cur.rapid ? fmin(f, 1) : f), m->cur.vcap);
+		double f = ov / 100.0, v = fmin(m->cur.vnom * (m->cur.rapid ? rapid_for(ov) / 100.0 : f), m->cur.vcap);
 		if (v > 1e-6) left = fmax(m->len - m->s, 0) / v + v / fmax(m->cur.aplan, 1e-6);
 	} else if (m->active && m->op.kind == OP_DWELL) left = m->dwell_left;
 	return fmax(est, left);
@@ -525,7 +544,7 @@ double est_now(bool *left)
 	double first = run ? current_line(p, line, ov) - est_span(p, line, line + 1, ov) : start_correction(p, ov);
 	/* running through the beginning that started elsewhere: its own times (frozen at Start) */
 	if (run && PFX.valid && PFX.gen == p->gen && line < PFX.end_line && C.job_idx < 0) {
-		double f = ov == 100 ? 1.0 : 100.0 / ov;
+		double f = pfx_factor(ov);
 		double rest = (PFX.tP - PFX.cumP[line]) * f + est_span(p, PFX.end_line, p->nlines, ov);
 		return margin(p, fmax(rest, current_line(p, line, ov) + est_span(p, line + 1, p->nlines, ov)));
 	}

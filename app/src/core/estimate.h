@@ -24,6 +24,10 @@
 #include "gcode.h"
 
 #define EST_NLV 2                   /* override levels: 100, 200 % */
+/* columns of program_t.est_cum per line: the time at each level, then the part of it spent
+ * in rapids (at 100 %), so the feed and the rapid override each scale their own part */
+#define EST_COLS (EST_NLV + 1)
+#define EST_RAPID EST_NLV
 /* Measured against the real planner + executor on the simulated machine (tests/test_estimate.c):
  * the model alone comes out 1-4 % short (each start / stop loses a few ms to the 10 ms slices
  * and the S-curve's ends; worst: drilling cycles, 3.6 %). 5 % + 1 s covers that. */

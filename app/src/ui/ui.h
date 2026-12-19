@@ -163,6 +163,7 @@ int ui_pend_ov(void);                               /* the override the pendant 
 #define COL_AX_X RGB(0xff, 0x6e, 0x8a)
 #define COL_AX_Y RGB(0x4c, 0xdc, 0x8c)
 #define COL_AX_Z RGB(0x5a, 0xa2, 0xff)
+#define COL_AX_A RGB(0xff, 0xc2, 0x4a)
 void ui_balloon(fb_t *fb, int cx, int cy, int r, int axis, const font_t *fn);
 /* not running: the line picked in the listing (scrolled to, or the resume point); -1 = none.
  * Lines before it are drawn dark orange in the listing and the toolpath, and a dot marks

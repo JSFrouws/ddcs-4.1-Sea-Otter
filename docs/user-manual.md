@@ -260,10 +260,9 @@ start the key is greyed out and a press says why.
   axis switch picks an override: **X = feed**, **Y = spindle**, **Z = rapid**. Hold the
   dead-man and turn the wheel: 2 % per click. A coloured balloon with X, Y or Z stands in
   front of each bar while the program runs, and the picked one lights up. The same balloons
-  stand around the X, Y and Z of the coordinates whenever the axes can be jogged (Run and
+  stand around the X, Y, Z and A of the coordinates whenever the axes can be jogged (Run and
   Jog screens): the balloon shows what the switch position acts on right now.
-  With the switch on OFF the wheel still sets **X1 = feed**, **X10 = spindle** (**X100**
-  changes nothing).
+  With the switch on OFF or on 4 the wheel changes no override.
   Feed and spindle go up to **300 %**. The bars stop at 200 % and the number shows the rest
   in amber. The rapid bar is half width, so 100 % lines up on all three bars.
 - **Feed and rapid are linked** (a chain symbol behind *Feed* and *Rapid*): the rapid follows
@@ -271,12 +270,13 @@ start the key is greyed out and a press says why.
   it: the chain on *Rapid* is struck through and the feed no longer moves it. **To link them
   again**, turn the rapid back to the value the feed would give it (the feed's percentage, or
   100 % when the feed is above 100): the message says *follows the feed again*. The run-time
-  estimate assumes the linked rapid.
+  estimate splits its time into feed moves and rapids and applies each percentage to its
+  own part.
 - **The speed is capped** at what the controller can actually deliver (960 mm/min per axis
   at 2000 steps/mm). A higher F or override runs at the cap.
 - **Run time** (top right of the toolpath): *estimate* while idle (the whole program, every
   JOB part), *remaining* while it runs, holds or waits at a tool change. It follows the feed
-  override at once (rapids follow it only below 100 %). It is worked out the way the motion
+  override and the rapid override at once, each on its own part of the time. It is worked out the way the motion
   planner moves: acceleration, corners, the controller's speed limit, dwells and the spindle
   spin-up wait, and from where the machine stands now. It is exact: the controller replays the
   program through its own motion control in the background. On the controller a 4-minute
@@ -311,7 +311,7 @@ start the key is greyed out and a press says why.
   follows, wherever the cursor was.
 - **Pendant in the Program pane**: while it browses (also on Pause), dead-man held + switch
   OFF + wheel scrolls the listing (X1 / X10 / X100 = 1 / 10 / 100 lines a click) and changes
-  no override. While it follows, the wheel sets the overrides as on the toolpath pane.
+  no override.
 - **In the view pane** (Tab): **X± / Y±** move the view, in 2D and ISO alike (40 px a press;
   the keys move the camera, so X+ looks further right and the picture slides left). The ISO
   view stays at its one angle; it no longer turns or tilts (2026-11-08). **Cancel / Enter**
@@ -804,7 +804,7 @@ right now, the LEDs and the FPGA position counters. **F6** or **Cancel** goes ba
 | Input | Does |
 |---|---|
 | Wheel, dead-man released | **Moves the focus**: list items, settings, digit cursor, view |
-| Wheel, dead-man held, switch OFF | **Changes** the focused value; while running: overrides (X1 feed, X10 spindle, X100 nothing; § 3.5), or scrolls the listing when the Program pane browses |
+| Wheel, dead-man held, switch OFF | **Changes** the focused value; while running: nothing, or scrolls the listing when the Program pane browses (the overrides are on X / Y / Z, § 3.5) |
 | Wheel, dead-man held, switch X/Y/Z/4 | **Jogs** that axis 0.001 / 0.01 / 0.1 mm per count. While running or on hold: **X feed, Y spindle, Z rapid** override, 2 % per click (§ 3.5); 4 does nothing |
 | Quick press of the dead-man (switch OFF) | **Enter** on the focused item |
 | **Jog screen**: dead-man held, switch X/Y/Z/4 | That axis's row lights up in a soft amber (on Jog and Run) and the jog pane is focused: only then does the wheel jog |

@@ -242,4 +242,22 @@ void test_estimate(void)
 		WD.wcs[0].job = j0; WD.wcs[1].job = j1;
 	}
 	SET.spindle_delay = 0;
+	/* feed and rapid each with their own override (owner 2026-12-19): the rapids' share of the
+	 * time follows the rapid override, the rest the feed override - against a real run */
+	{
+		const char *t = "G21 G90\nG0 X150 Y40\nG1 X100 F900\nG1 Y0\nG0 X0 Y0\nG1 X60 F900\nG0 X0\nM30\n";
+		double est, ran;
+		ran = run_time("split.nc", t, &est);
+		double base = est;
+		CHECK(est >= ran - 0.05 && est < ran * 1.02 + 0.5);
+		static const struct { int feed, rapid; } OV[] = { { 100, 50 }, { 50, 100 }, { 150, 40 }, { 60, 80 } };
+		for (unsigned i = 0; i < sizeof OV / sizeof *OV; i++) {
+			C.mo.feed_ov = OV[i].feed; C.mo.rapid_ov = OV[i].rapid; C.mo.rapid_free = true;
+			ran = run_time("split.nc", t, &est);
+			printf("  feed %d %%, rapid %d %%: estimated %.2f s, ran %.2f s (at 100 %%: %.2f s)\n", OV[i].feed, OV[i].rapid, est, ran, base);
+			CHECK(C.mo.feed_ov == OV[i].feed && motion_rapid_ov(&C.mo) == OV[i].rapid);
+			CHECK(est >= ran - 0.05 && est < ran * 1.10 + 0.5);
+		}
+		C.mo.feed_ov = 100; C.mo.rapid_ov = 100; C.mo.rapid_free = false;
+	}
 }

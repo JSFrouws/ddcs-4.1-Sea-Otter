@@ -1,7 +1,7 @@
 /* Pendant (optional - every action also has a panel key):
  *   wheel, hold released ........ MOVE: cursor / list focus / turn the view, never changes values
  *   wheel, hold, axis OFF ........ CHANGE: digit, field value, tilt, program scrub (X1/X10/X100);
- *                                  while running: X1 feed %, X10 spindle %, X100 nothing;
+ *                                  while running: nothing (the overrides are on X / Y / Z);
  *                                  Run's Program pane while it browses (Enter there, or on
  *                                  Hold): the wheel scrolls the listing, no override
  *   wheel, hold, axis X/Y/Z/4 .... JOG 0.001 / 0.010 / 0.100 mm per detent (state machine permitting);
@@ -66,9 +66,8 @@ void ui_pendant_change(int n)
 	if (U.ed.on) { ui_editor_turn(n); return; }
 	bool browse = U.screen == SCR_RUN && ui_pane() == 1 && !run_following();   /* the listing is the wheel's */
 	if ((C.m == M_RUN || C.m == M_HOLD) && !browse) {
-		int mult = C.pend.mult;
-		if (mult == 100) return;                                     /* X100 changes nothing here (owner: no 10 % feed steps) */
-		ov_turn(mult == 10 ? 1 : 0, n);                              /* 2 % per click: X1 feed, X10 spindle */
+		/* switch on OFF while running: nothing (owner 2026-12-19; it was X1 feed, X10 spindle).
+		 * The overrides are on the switch's X / Y / Z, see ui_pendant */
 		return;
 	}
 	int p = ui_pane();

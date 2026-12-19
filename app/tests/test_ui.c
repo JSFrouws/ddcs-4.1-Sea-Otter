@@ -365,26 +365,19 @@ void test_ui(void)
 	U.screen = SCR_RUN; U.pane[SCR_RUN] = 1;
 	act(C_START, NULL, SRC_PANEL);
 	pd.held = true; pd.mult = 1;
-	ui_pendant(&pd, 8);                              /* running: hold + wheel counter-clockwise = feed - */
-	CHECK(C.mo.feed_ov == 96 && rapid_override(C.mo.feed_ov) == 96);   /* 2 % per detent */
-	{                                                /* X100 changes no override (owner: no 10 % feed steps); X10 = spindle */
-		int m0 = C.pend.mult, s0 = C.mo.spin_ov;
-		C.pend.mult = 100; pd.mult = 100;
-		ui_pendant(&pd, 8); ui_pendant(&pd, -40);
-		CHECK(C.mo.feed_ov == 96 && C.mo.spin_ov == s0);
+	ui_pendant(&pd, 8);                              /* running, switch on OFF: no override (owner 2026-12-19) */
+	CHECK(C.mo.feed_ov == 100 && C.mo.spin_ov == 100);
+	{
+		int m0 = C.pend.mult;
 		C.pend.mult = 10; pd.mult = 10;
 		ui_pendant(&pd, -8);
-		CHECK(C.mo.feed_ov == 96 && C.mo.spin_ov == s0 + 4);
-		ui_pendant(&pd, 8);
-		CHECK(C.mo.spin_ov == s0);
-		C.pend.mult = 1; pd.mult = 1;
-		ui_pendant(&pd, -4);                         /* X1 still the feed, 2 % a click */
-		CHECK(C.mo.feed_ov == 98);
-		ui_pendant(&pd, 4);
-		CHECK(C.mo.feed_ov == 96);
-		C.pend.mult = m0;
+		C.pend.mult = 100; pd.mult = 100;
+		ui_pendant(&pd, -8);
+		CHECK(C.mo.feed_ov == 100 && C.mo.spin_ov == 100);
+		C.pend.mult = m0; pd.mult = 1;
 	}
 	{	/* running: the axis switch picks the override - X feed, Y spindle, Z rapid (owner 2026-12-19) */
+		{ arg_t dn = { .kind = 0, .delta = -4 }; act(C_OVERRIDE, &dn, SRC_PANEL); }   /* below 100 %: the rapid follows */
 		int f0 = C.mo.feed_ov, s0 = C.mo.spin_ov;
 		double p0[NAXES]; memcpy(p0, C.mo.pos, sizeof p0);
 		CHECK(ui_ov_mode() && !C.mo.rapid_free);
@@ -410,6 +403,7 @@ void test_ui(void)
 		pd.axis = 1; C.pend.axis = 1; ui_pendant(&pd, 4);
 		CHECK(C.mo.spin_ov == s0);
 		ui_render(&fb); snap("run-override-linked");
+		{ arg_t up = { .kind = 0, .delta = 4 }; act(C_OVERRIDE, &up, SRC_PANEL); }
 		pd.axis = -1; C.pend.axis = -1; C.pend.held = false;
 	}
 	pd.axis = 0;
@@ -562,8 +556,8 @@ void test_ui(void)
 			CHECK(bar >= 10);                                   /* still on the running line */
 			if (via == 0) snap("13c_run_listing_follows");
 			ui_pendant(&q, 0); C.pend.mult = 1;
-			ui_pendant(&q, -4);                                 /* following: the wheel is the feed override */
-			CHECK(C.mo.feed_ov == f0 + 2 && U.prog_line == 0);
+			ui_pendant(&q, -4);                                 /* following, switch on OFF: the wheel does nothing */
+			CHECK(C.mo.feed_ov == f0 && U.prog_line == 0);
 			ui_pendant(&q, 4);
 			CHECK(C.mo.feed_ov == f0);
 			ui_key(K_ENTER);                                    /* browse, from the running line */
