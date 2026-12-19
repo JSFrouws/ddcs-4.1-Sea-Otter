@@ -67,7 +67,7 @@ int program_load_text(program_t *p, const char *name, const char *text, size_t l
 	float zv[ZMAX]; int zc[ZMAX], nz = 0;
 	double lastz = SET.safe_z;
 	while ((r = gc_next(&g, &op)) > 0) {
-		if (op.kind == OP_LINE && p->pv_wcs0 < 0) p->pv_wcs0 = g.wcs;
+		if (op.kind == OP_LINE && p->pv_wcs0 < 0) { p->pv_wcs0 = g.wcs; p->probe_first = op.probe; }
 		const double *off = WD.wcs[g.wcs].off;              /* this move's own WCS */
 		if (op.kind == OP_LINE) {
 			double z = op.end[AX_Z] - off[AX_Z];

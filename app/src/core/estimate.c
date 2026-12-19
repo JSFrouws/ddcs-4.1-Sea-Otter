@@ -223,6 +223,13 @@ static struct { bool on; uint32_t gen; gc_t g; est_t *e; replay_t *r; } J;
 
 static void job_stop(void) { est_free(J.e); J.e = NULL; replay_free(J.r); J.r = NULL; J.on = false; }
 
+/* the Z the estimate begins at: where a real run begins after its lift (ctl_start_z), so the
+ * times are those of the run; a G91 program starts where it stands - the load's safe Z */
+static double est_start_z(const program_t *p, const double *off)
+{
+	return p->incremental || p->probe_first ? off[AX_Z] + SET.safe_z : ctl_start_z(WD.active);
+}
+
 static bool job_start(program_t *p)
 {
 	job_stop();
@@ -230,7 +237,7 @@ static bool job_start(program_t *p)
 	const double *off = WD.wcs[WD.active].off;
 	double start[NAXES];
 	for (int a = 0; a < NAXES; a++) start[a] = off[a];
-	start[AX_Z] = off[AX_Z] + SET.safe_z;
+	start[AX_Z] = est_start_z(p, off);
 	gc_begin(&J.g, p->text, p->len, start);
 	J.e = est_begin(p->nlines, start);
 	J.r = replay_begin(p, start);
@@ -353,7 +360,7 @@ static motion_t pfx_m;
  * second each time. The old correction serves until the new one is in. */
 static struct {
 	int stage;                            /* 0 idle, 1 scanning ops, 2 replaying from S, 3 from P */
-	uint32_t gen; int wcs; double pos[NAXES], off[NAXES], s[NAXES];   /* the start it is for */
+	uint32_t gen; int wcs; double pos[NAXES], off[NAXES], s[NAXES], lift[NAXES];   /* the start it is for */
 	gc_t ga, gb; int n, met_line, end;
 	int i, filled; long ticks; bool fed; double tS;
 	float cumP[PFX_LINES + 1];
@@ -433,7 +440,7 @@ static bool prefix_run(const program_t *p, int budget_ms)
 			}
 			PW.n++;
 		} else if (PW.stage == 2) {
-			if (pw_replay_tick(pfx_a, PW.n, NULL, 0)) { PW.tS = pw_replay_end(NULL, 0); pw_replay_begin(PW.pos); PW.stage = 3; }
+			if (pw_replay_tick(pfx_a, PW.n, NULL, 0)) { PW.tS = pw_replay_end(NULL, 0); pw_replay_begin(PW.pos); if (PW.lift[AX_Z] > PW.pos[AX_Z] + 1e-9) motion_move_to(&pfx_m, PW.lift, 0, true); PW.stage = 3; }
 		} else {
 			if (pw_replay_tick(pfx_b, PW.n, PW.cumP, PW.end)) {
 				PFX.tP = pw_replay_end(PW.cumP, PW.end); PFX.tS = PW.tS;
@@ -460,9 +467,12 @@ static void prefix_update(const program_t *p)
 	PW.gen = p->gen; PW.wcs = WD.active;
 	memcpy(PW.off, off, sizeof PW.off); memcpy(PW.pos, C.mo.pos, sizeof PW.pos);
 	for (int a = 0; a < NAXES; a++) PW.s[a] = off[a];
-	PW.s[AX_Z] = off[AX_Z] + SET.safe_z;
+	PW.s[AX_Z] = est_start_z(p, off);
 	gc_begin(&PW.ga, p->text, p->len, PW.s);
-	gc_begin(&PW.gb, p->text, p->len, PW.pos);
+	/* a real run first lifts Z clear of the program (ctl_start_z): the program begins there */
+	memcpy(PW.lift, PW.pos, sizeof PW.lift);
+	if (!p->incremental && !p->probe_first) PW.lift[AX_Z] = fmax(PW.lift[AX_Z], ctl_start_z(WD.active));
+	gc_begin(&PW.gb, p->text, p->len, PW.lift);
 	PW.n = 0; PW.met_line = -1; PW.stage = 1;
 }
 

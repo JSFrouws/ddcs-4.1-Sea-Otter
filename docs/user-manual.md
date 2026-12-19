@@ -243,7 +243,7 @@ neither stops a jog nor reads as "already touching" at the next probing move.
 
 | Armed | What happens |
 |---|---|
-| **Run** | The real job |
+| **Run** | The real job. **Z first goes straight up, clear of the program**: to 10 mm above the highest Z the program goes to (rapids included), at most 1 mm under the top of the Z travel, and never down. Only then does the first move go across. Not for a macro, a program that begins with a probing move or a G91 program: those start where the tool stands |
 | **TryCut** | Spindle off; Z goes once to the **clearance level** (work Z0 + Safe Z) and stays there. The machine flies the whole path in the air. The program's M3 / M5 do nothing; **F6 Spindle** switches it by hand, running or paused, and it goes off when the TryCut finishes, is stopped or hits an E-stop |
 | **Simulate** | Nothing moves. The position readout turns **orange**: those coordinates are fictitious. Afterwards the real position is shown again. M0/M1/M6 pauses still stop it, just like a real run |
 
@@ -390,7 +390,9 @@ toolpath: the arrows move the machine only after a deliberate Tab. Here:
 ### 3.6 Resume after a stop
 **Start continues where the program stopped.** After Stop (F2 on hold), an E-stop or a limit, the
 stopped line becomes the resume point. Start rebuilds the state there (WCS, F, S, tool,
-coolant) and approaches it: Z up, XY across, then down.
+coolant) and approaches it: Z up, XY across, then down. Z goes up to the same height as at
+a fresh start (10 mm above the program's highest Z). If the program had not made its first
+move yet, Z stays up there and the first move starts from it.
 
 - **Back to the beginning** takes **two** Resets. The first asks *"Go back to the
   BEGINNING (line 1)?"* in an amber banner. A second Reset within 5 s confirms; any other key keeps

@@ -226,7 +226,7 @@ void test_estimate(void)
 		const double *o = WD.wcs[WD.active].off;           /* parked at the start: no approach in it */
 		double p[NAXES];
 		for (int k = 0; k < NAXES; k++) p[k] = o[k];
-		p[AX_Z] = o[AX_Z] + SET.safe_z;
+		p[AX_Z] = ctl_start_z(WD.active);                /* where a run begins after its lift */
 		motion_move_to(&C.mo, p, 0, true); fx_until_idle(60000);
 		est_settle();
 		double one = est_now(&left);

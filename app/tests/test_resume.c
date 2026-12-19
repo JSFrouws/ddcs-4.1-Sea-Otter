@@ -111,9 +111,214 @@ static void test_first_rapid_after_spindle(void)
 	}
 }
 
+
+/* ---- the tool never leaves the programmed path (owner 2026-12-19: "this is basic
+ * functionality that should have been caught") ----
+ * A program with everything a CAM job has - spindle-on, an approach rapid, a helix of short
+ * G1s that smoothing merges and moves, M8 and a dwell in the middle, retracts - is started
+ * with the tool beside the stock and BELOW its top, then stopped, paused, jogged and started
+ * again at many moments. Every 10 ms the tool must be
+ *   - on the programmed path (within the smoothing tolerance), or
+ *   - at / above the start height (program max Z + 10 mm), or
+ *   - straight above a point of the path it is going down to, or
+ *   - going straight up from where Start found it. */
+enum { PC_MAX = 400 };
+static double pc_pt[PC_MAX][3];
+static int pc_n;
+static char pc_src[16384];
+static size_t pc_len;
+
+static void pc_add(double x, double y, double z, const char *fmt)
+{
+	pc_len += (size_t)snprintf(pc_src + pc_len, sizeof pc_src - pc_len, fmt, x, y, z);
+	pc_pt[pc_n][0] = x; pc_pt[pc_n][1] = y; pc_pt[pc_n][2] = z; pc_n++;
+}
+
+static void pc_text(const char *s) { pc_len += (size_t)snprintf(pc_src + pc_len, sizeof pc_src - pc_len, "%s", s); }
+
+static void pc_build(void)
+{
+	pc_n = 1; pc_len = 0;                               /* point 0: where the run begins (filled in per run) */
+	pc_text("G21 G90 G94 G54\nS12000 M3\n");
+	pc_add(60, 30, 10, "G0 X%.3f Y%.3f Z%.3f\n");
+	pc_add(60, 30, 2, "G0 X%.3f Y%.3f Z%.3f\n");
+	for (int i = 1; i <= 120; i++) {
+		pc_add(57 + 3 * cos(i * 0.1), 30 + 3 * sin(i * 0.1), 2 - i * 0.018, "G1 X%.3f Y%.3f Z%.3f F600\n");
+		if (i == 40) pc_text("M8\n");
+		if (i == 80) pc_text("G4 P0.2\n");
+	}
+	double lx = pc_pt[pc_n - 1][0], ly = pc_pt[pc_n - 1][1];
+	pc_add(lx, ly, 10, "G0 X%.3f Y%.3f Z%.3f\n");
+	pc_add(20, 10, 10, "G0 X%.3f Y%.3f Z%.3f\n");
+	pc_add(20, 10, -1, "G1 X%.3f Y%.3f Z%.3f F300\n");
+	pc_add(40, 10, -1, "G1 X%.3f Y%.3f Z%.3f\n");
+	pc_add(40, 10, 10, "G0 X%.3f Y%.3f Z%.3f\n");
+	pc_text("M5\nM9\nM30\n");
+}
+
+/* how far work point w is from being allowed; 0 = fine */
+static double pc_off(const double *w, double top, const double *at_start)
+{
+	if (w[2] >= top - 0.01) return 0;
+	if (fabs(w[0] - at_start[0]) < 1e-6 && fabs(w[1] - at_start[1]) < 1e-6 && w[2] >= at_start[2] - 1e-6) return 0;
+	double best = 1e9;
+	for (int i = 0; i + 1 < pc_n; i++) {
+		const double *a = pc_pt[i], *b = pc_pt[i + 1];
+		best = fmin(best, seg_dist(w, a, b));
+		/* straight above the path: the nearest point in XY, the tool not below it */
+		double l2 = (b[0] - a[0]) * (b[0] - a[0]) + (b[1] - a[1]) * (b[1] - a[1]);
+		double t = l2 > 0 ? ((w[0] - a[0]) * (b[0] - a[0]) + (w[1] - a[1]) * (b[1] - a[1])) / l2 : 0;
+		t = fmax(0, fmin(1, t));
+		double dx = w[0] - a[0] - t * (b[0] - a[0]), dy = w[1] - a[1] - t * (b[1] - a[1]), zp = a[2] + t * (b[2] - a[2]);
+		if (l2 <= 0) zp = fmin(a[2], b[2]);
+		double dxy = sqrt(dx * dx + dy * dy);
+		if (w[2] >= zp - 0.06) best = fmin(best, dxy);
+	}
+	return best <= 0.06 ? 0 : best;
+}
+
+static double pc_worst, pc_top;
+static double pc_at[3];
+static int pc_bad_line;
+static double pc_bad[3];
+
+static void pc_mark(void)
+{
+	for (int a = 0; a < 3; a++) pc_at[a] = C.mo.pos[a] - WD.wcs[0].off[a];
+	/* a Start at or before the first rapid (line 3): the program begins from here, lifted */
+	if (C.m == M_IDLE && C.resume_line <= 2) { pc_pt[0][0] = pc_at[0]; pc_pt[0][1] = pc_at[1]; pc_pt[0][2] = fmax(pc_at[2], pc_top); }
+}
+
+static void pc_run(int ms)
+{
+	for (int t = 0; t < ms && (C.m == M_RUN || C.m == M_HOLD || !motion_idle(&C.mo)); t += 10) {
+		fx_run(10);
+		double w[3];
+		for (int a = 0; a < 3; a++) w[a] = C.mo.pos[a] - WD.wcs[0].off[a];
+		double d = pc_off(w, pc_top, pc_at);
+		if (d > pc_worst) { pc_worst = d; pc_bad_line = C.mo.line + 1; memcpy(pc_bad, w, sizeof pc_bad); }
+	}
+}
+
+/* one job: stopped / paused at `ms`, then `what` (0 Start again, 1 Z jogged up, 2 jogged
+ * aside, 3 feed hold + Start, 4 Z jogged DOWN beside the stock), twice, then run to the end */
+static bool pc_job(int ms, int what, double delay)
+{
+	fx_reset();
+	SET.spindle_delay = delay; SET.path_tol = 0.04; SET.safe_z = 8;
+	if (!act(C_HOME, NULL, SRC_PANEL)) return false;
+	fx_until_idle(120000);
+	arg_t dn = { .axis = AX_Z, .dir = -1, .dist = 70 };
+	act(C_JOG, &dn, SRC_PANEL);
+	fx_until_idle(30000);
+	WD.active = 0;
+	/* the tool beside the stock at work X-10 Y-8 Z-20: 30 mm below the program's highest Z */
+	WD.wcs[0].off[AX_X] = C.mo.pos[AX_X] + 10; WD.wcs[0].off[AX_Y] = C.mo.pos[AX_Y] + 8; WD.wcs[0].off[AX_Z] = C.mo.pos[AX_Z] + 20;
+	load_text("job.nc", pc_src);
+	pc_top = 20;                                         /* program max Z 10 + 10 mm */
+	pc_pt[0][0] = -10; pc_pt[0][1] = -8; pc_pt[0][2] = pc_top;
+	C.armed = ARM_RUN;
+	pc_mark();
+	if (!act(C_START, NULL, SRC_PANEL)) return false;
+	pc_run(ms);
+	for (int round = 0; round < 2 && C.m == M_RUN; round++) {
+		if (what == 3) {
+			act(C_PAUSE, NULL, SRC_PANEL);
+			pc_run(3000);
+			if (C.m != M_HOLD) return false;
+		} else {
+			act(C_STOP, NULL, SRC_PANEL);
+			pc_run(5000);
+			fx_until_idle(20000);
+			if (C.m != M_IDLE) return false;
+			arg_t j = { .axis = what == 2 ? AX_X : AX_Z, .dir = what == 4 ? -1 : 1, .dist = what == 2 ? 7 : what == 4 ? 6 : 15 };
+			if (what) { act(C_JOG, &j, SRC_PANEL); fx_until_idle(20000); }
+		}
+		pc_mark();
+		if (!act(C_START, NULL, SRC_PANEL)) return false;
+		pc_run(700 + 900 * round);
+	}
+	pc_run(600000);
+	fx_until_idle(20000);
+	double e = 0;
+	for (int a = 0; a < 3; a++) e = fmax(e, fabs(C.mo.pos[a] - WD.wcs[0].off[a] - pc_pt[pc_n - 1][a]));
+	return C.m == M_IDLE && e < 1e-3;
+}
+
+static void test_path_conformance(void)
+{
+	SUITE("a job stopped, paused, jogged and started again: the tool never leaves the programmed path");
+	pc_build();
+	static const int at[] = { 200, 1200, 2600, 3300, 4200, 5600, 7000, 8300, 9900, 12500, 15000 };
+	static const char *name[] = { "Stop + Start", "Stop, Z up, Start", "Stop, X aside, Start", "Pause + Start", "Stop, Z down, Start" };
+	for (int what = 0; what < 5; what++) {
+		double worst = 0, wx = 0, wy = 0, wz = 0; int line = 0, at_ms = 0, done = 0;
+		for (size_t i = 0; i < ARRAY_LEN(at); i++) {
+			pc_worst = 0; pc_bad_line = 0;
+			bool ok = pc_job(at[i], what, i & 1 ? 0.5 : 0);
+			done += ok;
+			if (pc_worst > worst) { worst = pc_worst; line = pc_bad_line; at_ms = at[i]; wx = pc_bad[0]; wy = pc_bad[1]; wz = pc_bad[2]; }
+		}
+		printf("  %-22s %d of %d jobs finished on the last point, worst %.4f mm off the allowed path", name[what], done, (int)ARRAY_LEN(at), worst);
+		if (worst > 0) printf(" (line %d, first stop at %d ms, at X%.3f Y%.3f Z%.3f)", line, at_ms, wx, wy, wz);
+		printf("\n");
+		CHECK(done == (int)ARRAY_LEN(at));
+		CHECK(worst == 0);
+	}
+}
+
+
+/* the first hit on the machine (2026-12-19): the tool beside the stock at work Z-37.66, the
+ * resume point on the program's first move (kept over a restart). Start went up to the safe
+ * height and straight back down to Z-37.66, then across - through the stock. Fresh or
+ * resumed: Z goes up clear of the program, never comes back down there, then goes across. */
+static void test_start_lifts_clear(void)
+{
+	SUITE("Start with the tool low beside the stock: Z up clear of the program first, fresh and on a resume at the first move");
+	pc_build();
+	for (int resumed = 0; resumed <= 1; resumed++) {
+		fx_reset();
+		SET.spindle_delay = 0; SET.path_tol = 0.04; SET.safe_z = 8;
+		CHECK(act(C_HOME, NULL, SRC_PANEL));
+		fx_until_idle(120000);
+		arg_t dn = { .axis = AX_Z, .dir = -1, .dist = 80 };
+		CHECK(act(C_JOG, &dn, SRC_PANEL));
+		fx_until_idle(30000);
+		WD.active = 0;
+		WD.wcs[0].off[AX_X] = C.mo.pos[AX_X] - 28.9; WD.wcs[0].off[AX_Y] = C.mo.pos[AX_Y] + 21.3; WD.wcs[0].off[AX_Z] = C.mo.pos[AX_Z] + 37.66;
+		load_text("job.nc", pc_src);
+		CHECK_NEAR(ctl_start_z(0) - WD.wcs[0].off[AX_Z], 20, 1e-6);   /* program max Z 10, + 10 mm */
+		if (resumed) { C.resume_line = 2; C.work_done = 1; }
+		C.armed = ARM_RUN;
+		double x0 = C.mo.pos[AX_X], y0 = C.mo.pos[AX_Y], zprev = C.mo.pos[AX_Z], z_across = -1e9, drop = 0;
+		CHECK(act(C_START, NULL, SRC_PANEL));
+		for (int t = 0; t < 30000 && C.m == M_RUN; t += 10) {
+			fx_run(10);
+			if (fabs(C.mo.pos[AX_X] - x0) > 1e-6 || fabs(C.mo.pos[AX_Y] - y0) > 1e-6) { z_across = C.mo.pos[AX_Z] - WD.wcs[0].off[AX_Z]; break; }
+			drop = fmax(drop, zprev - C.mo.pos[AX_Z]);
+			zprev = C.mo.pos[AX_Z];
+		}
+		printf("  %s: Z came down %.3f mm before moving across, went across from work Z%+.2f\n", resumed ? "resume at the first move" : "fresh start", drop, z_across);
+		CHECK(drop < 1e-6);
+		CHECK(z_across > 20 - 0.05);
+		act(C_STOP, NULL, SRC_PANEL);
+		fx_until_idle(20000);
+	}
+	/* capped 1 mm under the top of the Z travel: never onto the Z switch */
+	fx_reset();
+	CHECK(act(C_HOME, NULL, SRC_PANEL));
+	fx_until_idle(120000);
+	WD.active = 0;
+	WD.wcs[0].off[AX_Z] = SET.ax[AX_Z].soft_max - 5;
+	load_text("job.nc", pc_src);
+	CHECK_NEAR(ctl_start_z(0), SET.ax[AX_Z].soft_max - 1, 1e-9);
+}
+
 void test_resume(void)
 {
+	test_start_lifts_clear();
 	test_first_rapid_after_spindle();
+	test_path_conformance();
 	SUITE("stop + Start in G91 programs: back on the programmed path");
 	size_t k = (size_t)snprintf(lines20, sizeof lines20, "G21 G91 G94 F300\n");
 	for (int i = 0; i < 20; i++) k += (size_t)snprintf(lines20 + k, sizeof lines20 - k, "G1 X1\nG1 X-1\n");
