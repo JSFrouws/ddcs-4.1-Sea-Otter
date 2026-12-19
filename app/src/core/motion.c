@@ -263,6 +263,11 @@ static void refresh(motion_t *m, int lo, int hi)
 	for (int i = lo; i <= hi; i++) {
 		struct plan *p = &m->pl[QI(m, i)];
 		if (!p->line) continue;
+		/* only a line has an end point: a move behind a spindle-on, a dwell or a pause keeps its
+		 * plan - its start is not in the queue (on the machine 2026-12-19: Stop + Start queued
+		 * the spindle-on ahead of the first rapid, which was then rebuilt from machine zero and
+		 * went down into the stock). Its shape never changes: relax() moves no vertex there. */
+		if (m->q[QI(m, i - 1)].kind != OP_LINE) continue;
 		double old = p->len;
 		struct plan n = { 0 };
 		if (!motion_plan_setup(&n, &m->q[QI(m, i)], m->q[QI(m, i - 1)].end)) continue;   /* never: relax refuses that */

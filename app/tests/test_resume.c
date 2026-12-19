@@ -36,8 +36,84 @@ static double stop_and_resume(const char *src, int ms)
 	return e;
 }
 
+
+/* 2026-12-19, on the machine (owner: "the Z-axis just ran in the material"): Start, Stop
+ * during the first rapid, Z jogged up, Start again - the rapid went off in the direction
+ * "machine zero -> its target" instead of towards its target, Z going down into the stock.
+ * The resume queues the spindle-on in front of the program's first move; path smoothing then
+ * rebuilt that move from the "end point" of the spindle-on, which has none (all zeros).
+ * Here: how far the tool gets from the straight line start -> target of the first rapid. */
+static char spiral[8192];
+
+static double seg_dist(const double *x, const double *a, const double *b)
+{
+	double l2 = 0, t = 0, d2 = 0;
+	for (int k = 0; k < 3; k++) { l2 += (b[k] - a[k]) * (b[k] - a[k]); t += (b[k] - a[k]) * (x[k] - a[k]); }
+	t = l2 > 0 ? fmax(0, fmin(1, t / l2)) : 0;
+	for (int k = 0; k < 3; k++) { double d = x[k] - a[k] - t * (b[k] - a[k]); d2 += d * d; }
+	return sqrt(d2);
+}
+
+static void test_first_rapid_after_spindle(void)
+{
+	SUITE("the first rapid after the spindle-on goes straight to its target (fresh, and after Stop + jog + Start)");
+	size_t k = (size_t)snprintf(spiral, sizeof spiral, "G21 G90 G94 G54\nS12000 M3\nG0 X60 Y30 Z10\nZ2\n");
+	for (int i = 1; i <= 120; i++)
+		k += (size_t)snprintf(spiral + k, sizeof spiral - k, "G1 X%.3f Y%.3f Z%.3f F400\n",
+			57 + 3 * cos(i * 0.1), 30 + 3 * sin(i * 0.1), 2 - i * 0.018);
+	snprintf(spiral + k, sizeof spiral - k, "G0 Z10\nM5\nM30\n");
+	for (int delay = 0; delay <= 1; delay++) {
+		fx_reset();
+		SET.spindle_delay = delay ? 0.5 : 0;
+		SET.path_tol = 0.04;
+		CHECK(act(C_HOME, NULL, SRC_PANEL));
+		fx_until_idle(120000);
+		WD.active = 0;
+		for (int a = 0; a < 3; a++) WD.wcs[0].off[a] = C.mo.pos[a] + (a == AX_Z ? -40 : 30);
+		load_text("spiral.nc", spiral);
+		double from[NAXES], to[NAXES];
+		memcpy(from, C.mo.pos, sizeof from);
+		memcpy(to, C.mo.pos, sizeof to);
+		to[AX_X] = WD.wcs[0].off[AX_X] + 60; to[AX_Y] = WD.wcs[0].off[AX_Y] + 30; to[AX_Z] = WD.wcs[0].off[AX_Z] + 10;
+		C.armed = ARM_RUN;
+		CHECK(act(C_START, NULL, SRC_PANEL));
+		/* a fresh start, stopped part-way through the rapid */
+		double off = 0;
+		for (int t = 0; t < 1500 + delay * 500; t += 10) { fx_run(10); off = fmax(off, seg_dist(C.mo.pos, from, to)); }
+		printf("  spindle delay %.1f s: fresh start, %.4f mm off the line", SET.spindle_delay, off);
+		CHECK(off < 0.01);
+		CHECK(act(C_STOP, NULL, SRC_PANEL));
+		fx_until_idle(20000);
+		CHECK(C.resume_line > 0);
+		arg_t up = { .axis = AX_Z, .dir = 1, .dist = 15 };
+		CHECK(act(C_JOG, &up, SRC_PANEL));
+		fx_until_idle(20000);
+		memcpy(from, C.mo.pos, sizeof from);
+		double zmin = fmin(from[AX_Z], to[AX_Z]);
+		CHECK(act(C_START, NULL, SRC_PANEL));
+		bool arrived;
+		double zlow = 1e9;
+		off = 0;
+		/* while the rapid (line 3 of the program) runs; a tick can end just past its corner */
+		for (int t = 0; t < 60000 && C.m == M_RUN && C.mo.line <= 2; t += 10) {
+			fx_run(10);
+			if (C.mo.line > 2) break;
+			off = fmax(off, seg_dist(C.mo.pos, from, to));
+			zlow = fmin(zlow, C.mo.pos[AX_Z]);
+		}
+		arrived = C.m == M_RUN && C.mo.line > 2 && seg_dist(C.mo.pos, to, to) < 0.5;
+		printf("; after Stop + Z up + Start %.4f mm off, lowest Z %.3f below the rapid's own %s\n", off, zmin - zlow, arrived ? "(arrived)" : "(NEVER ARRIVED)");
+		CHECK(arrived);
+		CHECK(off < 0.01);
+		CHECK(zlow > zmin - 0.01);                   /* never below both its start and its target */
+		act(C_STOP, NULL, SRC_PANEL);
+		fx_until_idle(20000);
+	}
+}
+
 void test_resume(void)
 {
+	test_first_rapid_after_spindle();
 	SUITE("stop + Start in G91 programs: back on the programmed path");
 	size_t k = (size_t)snprintf(lines20, sizeof lines20, "G21 G91 G94 F300\n");
 	for (int i = 0; i < 20; i++) k += (size_t)snprintf(lines20 + k, sizeof lines20 - k, "G1 X1\nG1 X-1\n");
