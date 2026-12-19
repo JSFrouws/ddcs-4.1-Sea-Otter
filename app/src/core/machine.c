@@ -381,7 +381,7 @@ void ctl_run_start_at(int w, double out[NAXES])
 double ctl_start_z(int w)
 {
 	double top = (SET.ax[AX_Z].soft_max > SET.ax[AX_Z].soft_min ? SET.ax[AX_Z].soft_max : 0) - START_TOP_GAP_MM;
-	return fmin(WD.wcs[w].off[AX_Z] + C.prog.mhi[2] + START_CLEAR_MM, top);
+	return fmin(WD.wcs[w].off[AX_Z] + (C.prog.zclear > -1e29f ? C.prog.zclear : C.prog.mhi[2]) + START_CLEAR_MM, top);
 }
 
 static void start_program(src_t src)

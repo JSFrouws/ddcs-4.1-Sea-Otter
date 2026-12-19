@@ -243,7 +243,7 @@ neither stops a jog nor reads as "already touching" at the next probing move.
 
 | Armed | What happens |
 |---|---|
-| **Run** | The real job. **Z first goes straight up, clear of the program**: to 10 mm above the highest Z the program goes to (rapids included), at most 1 mm under the top of the Z travel, and never down. Only then does the first move go across. Not for a macro, a program that begins with a probing move or a G91 program: those start where the tool stands |
+| **Run** | The real job. **Z first goes straight up, clear of the program**: to 10 mm above the highest Z the program goes to in work coordinates (rapids included; a `G53 G0 Z0` or G28 retract to the top of the machine does not count), at most 1 mm under the top of the Z travel, and never down. Only then does the first move go across. Not for a macro, a program that begins with a probing move or a G91 program: those start where the tool stands |
 | **TryCut** | Spindle off; Z goes once to the **clearance level** (work Z0 + Safe Z) and stays there. The machine flies the whole path in the air. The program's M3 / M5 do nothing; **F6 Spindle** switches it by hand, running or paused, and it goes off when the TryCut finishes, is stopped or hits an E-stop |
 | **Simulate** | Nothing moves. The position readout turns **orange**: those coordinates are fictitious. Afterwards the real position is shown again. M0/M1/M6 pauses still stop it, just like a real run |
 

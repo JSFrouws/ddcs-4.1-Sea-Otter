@@ -312,6 +312,12 @@ static void test_start_lifts_clear(void)
 	WD.wcs[0].off[AX_Z] = SET.ax[AX_Z].soft_max - 5;
 	load_text("job.nc", pc_src);
 	CHECK_NEAR(ctl_start_z(0), SET.ax[AX_Z].soft_max - 1, 1e-9);
+	/* a G53 retract to the top of the machine is not a height of the program: the lift stays
+	 * 10 mm above its own highest Z (found on the machine 2026-12-19: the lift went to the top) */
+	WD.wcs[0].off[AX_Z] = SET.ax[AX_Z].soft_max - 120;
+	load_text("job.nc", "G90 G54\nG0 X5 Y5 Z10\nG1 Z-1 F300\nG0 Z10\nG53 G0 Z-6\nT2 M6\nG0 X8 Y5 Z10\nG1 Z-1\nG0 Z10\nG53 G0 Z-6\nM30\n");
+	CHECK_NEAR(ctl_start_z(0) - WD.wcs[0].off[AX_Z], 20, 1e-6);
+	CHECK(C.prog.mhi[2] > 100);                         /* the limit check still sees the G53 move */
 }
 
 void test_resume(void)
