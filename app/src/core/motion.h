@@ -125,6 +125,7 @@ void motion_jog_key(motion_t *m, int axis, int dir, double step);   /* a jog key
 double motion_jog_ramp(double held_s);               /* the held key's speed after held_s seconds, mm/s (0 = not yet) */
 bool motion_jogging(const motion_t *m);               /* any continuous jog held */
 void motion_nudge(motion_t *m, int axis, double mm);
+void motion_nudge_drop(motion_t *m);                 /* the dead-man released: brake, drop the rest */
 void motion_hold(motion_t *m, bool on);
 #define PROBE_QUEUE_BLOCKS 3
 bool motion_probing(const motion_t *m);               /* a probing move runs or is queued */

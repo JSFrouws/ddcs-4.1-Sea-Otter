@@ -31,7 +31,8 @@ static const uint32_t ALLOW[M__N] = {
 	[M_LIMIT]   = B(C_JOG) | B(C_HOME) | B(C_STOP) | B(C_DRIVES_OFF) | B(C_ESTOP_IN) | B(C_LIMIT_CLEAR) | B(C_LIMIT_HIT) |
 	              B(C_EDIT_TABLE) | B(C_EDIT_SETTING) | B(C_OVERRIDE) | B(C_LOAD),
 	[M_TOOL]    = B(C_JOG) | B(C_TOUCHOFF) | B(C_START) | B(C_PAUSE) | B(C_STOP) | B(C_ESTOP_IN) | B(C_LIMIT_HIT) |
-	              B(C_EDIT_TABLE) | B(C_OVERRIDE) | B(C_COOLANT),
+	              B(C_EDIT_TABLE) | B(C_OVERRIDE) | B(C_COOLANT) |
+	              B(C_SPINDLE),                        /* by hand, to try the new tool; Start hands it back to the program */
 };
 
 static const char *const WHY[M__N] = {
@@ -176,6 +177,8 @@ const char *can(cmd_t c, const arg_t *a, src_t src)
 		if (C.m == M_HOLD) for (int k = 0; k < NAXES; k++) if (C.lim_dir[k]) return "A limit switch is active - Reset, then jog off it";
 		if (C.m == M_TOOL) {
 			if (!motion_idle(&C.mo)) return "Wait for the jog to finish";
+			if (C.spindle && C.tc_setter && !C.tc_measured && fabs(WD.wcs[ctl_prog_wcs()].off[AX_Z] - C.tc_off[ctl_prog_wcs()][AX_Z]) < 1e-9)
+				return "Switch the spindle off first - the tool goes onto the setter";
 			double t[NAXES], via;
 			ctl_tc_target(t, &via);
 			t[AX_Z] = fmax(t[AX_Z], via);
@@ -211,6 +214,13 @@ const char *can(cmd_t c, const arg_t *a, src_t src)
 		/* while a program runs or holds (owner 2026-12-09): in a TryCut the program's M3 / M5 do
 		 * nothing, so the spindle key is the operator's; in a real run the key must not be able
 		 * to stop the spindle under a cut. Panel only: over the API it is refused as before. */
+		/* at a tool change (owner 2026-12-19): the spindle may be started by hand, on the panel
+		 * only - nobody starts it over the network while a hand is at the tool. Start then gives
+		 * it back to the program, see tc_resume() */
+		if (C.m == M_TOOL) {
+			if (src != SRC_PANEL) return "Tool change - the spindle by hand only on the panel";
+			if (C.ts.phase) return "Measuring the tool on the tool setter - Reset stops it";
+		}
 		if (C.m == M_RUN || C.m == M_HOLD) {
 			if (src != SRC_PANEL || C.hold_move) return WHY[C.m];
 			if (C.macro_on || C.run_mode != ARM_TRYCUT)
@@ -353,7 +363,10 @@ static void tc_resume(void)
 	double v = ctl_tc_target(t, &via);
 	memcpy(C.gc.pos, t, sizeof t);                      /* same work position, new offsets */
 	for (int k = 0; k < NWCS; k++) memcpy(C.gc.wcs_off[k], WD.wcs[k].off, sizeof C.gc.wcs_off[k]);
-	if (C.gc.spindle && C.run_mode == ARM_RUN) {        /* spindle back on before going back */
+	/* the spindle is the program's again: on at its speed, or off, whatever was switched by
+	 * hand during the change (owner 2026-12-19). A TryCut keeps the key's state: its M3 / M5
+	 * do nothing */
+	if (C.run_mode == ARM_RUN) {
 		gc_op_t s = { .kind = OP_SPINDLE, .ival = C.gc.spindle, .value = C.gc.rpm, .line = C.mo.line };
 		motion_push(&C.mo, &s);
 	}

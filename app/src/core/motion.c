@@ -554,6 +554,13 @@ void motion_read_busy(motion_t *m)
 	m->hw_busy = 0;
 }
 
+/* the dead-man let go: what the wheel still had queued is dropped, the axes brake on their
+ * ramp from the speed they have (owner 2026-12-19: X100 and a few turns ran on after the release) */
+void motion_nudge_drop(motion_t *m)
+{
+	memset(m->nudge, 0, sizeof m->nudge); memset(m->nudge_in, 0, sizeof m->nudge_in); memset(m->wheel_v, 0, sizeof m->wheel_v);
+}
+
 void motion_nudge(motion_t *m, int a, double mm) { m->nudge[a] += mm; m->nudge_in[a] += mm; if (mm) m->last_dir[a] = mm > 0 ? 1 : -1; }
 
 static bool next_op(motion_t *m)

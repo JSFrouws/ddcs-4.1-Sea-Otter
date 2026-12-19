@@ -745,7 +745,9 @@ static void motion_events(void)
 static void inputs(void)
 {
 	C.inputs = fpga_inputs(&C.fp);
+	bool held = C.pend.held;
 	C.pend = fpga_pendant(&C.fp);
+	if (held && !C.pend.held) motion_nudge_drop(&C.mo);   /* the dead-man released: the wheel jog brakes now */
 	if (C.m == M_ESTOP || C.m == M_OFF) {                /* motion is not ticked here: keep its view of the FPGA fresh */
 		motion_read_busy(&C.mo);
 	}

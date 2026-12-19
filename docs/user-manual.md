@@ -465,6 +465,10 @@ move yet, Z stays up there and the first move starts from it.
    cancels it: Start asks again with the new route.
 5. The return speed is *Settings › Tool change › Return at* (% of rapid, default 50 %). The
    spindle and coolant come back on as the program had them before the return move starts.
+6. **F6 Spindle** works during the change, on the panel only (not over the API): switch the
+   spindle on by hand to try the new tool, at the program's last speed. Start hands the spindle
+   back to the program: on at the program's speed, or off if the program had it off. With the
+   tool setter on, switch it off before Start: the tool goes onto the setter standing still.
 
 **F3 Reset** during a tool change stops the program. Its progress is remembered, as with any stop.
 If the tool asked for is already in, nothing happens. Simulate never stops for a tool.
@@ -805,7 +809,7 @@ right now, the LEDs and the FPGA position counters. **F6** or **Cancel** goes ba
 |---|---|
 | Wheel, dead-man released | **Moves the focus**: list items, settings, digit cursor, view |
 | Wheel, dead-man held, switch OFF | **Changes** the focused value; while running: nothing, or scrolls the listing when the Program pane browses (the overrides are on X / Y / Z, § 3.5) |
-| Wheel, dead-man held, switch X/Y/Z/4 | **Jogs** that axis 0.001 / 0.01 / 0.1 mm per count. While running or on hold: **X feed, Y spindle, Z rapid** override, 2 % per click (§ 3.5); 4 does nothing |
+| Wheel, dead-man held, switch X/Y/Z/4 | **Jogs** that axis 0.001 / 0.01 / 0.1 mm per count. **Letting go of the dead-man brakes the axis at once**, on its normal ramp; clicks the axis had not yet travelled are dropped. While running or on hold: **X feed, Y spindle, Z rapid** override, 2 % per click (§ 3.5); 4 does nothing |
 | Quick press of the dead-man (switch OFF) | **Enter** on the focused item |
 | **Jog screen**: dead-man held, switch X/Y/Z/4 | That axis's row lights up in a soft amber (on Jog and Run) and the jog pane is focused: only then does the wheel jog |
 | **Jog screen**: dead-man held, switch OFF | The **Jog setup** pane is focused: the wheel changes the setup (edge Ø, step, jog speed), never jogs |
