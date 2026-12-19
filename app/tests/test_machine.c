@@ -669,6 +669,21 @@ void test_machine(void)
 	act(C_OVERRIDE, &ov, SRC_PANEL);
 	CHECK(C.mo.feed_ov == 50 && rapid_override(C.mo.feed_ov) == 50);
 	ov.delta = 50; act(C_OVERRIDE, &ov, SRC_PANEL);
+	{	/* the rapid set on its own: the feed no longer moves it; back at the feed's value it follows again */
+		arg_t rp = { .kind = 2, .delta = -30 };
+		act(C_OVERRIDE, &rp, SRC_PANEL);
+		CHECK(C.mo.rapid_free && motion_rapid_ov(&C.mo) == 70 && C.mo.feed_ov == 100);
+		ov.delta = -20; act(C_OVERRIDE, &ov, SRC_PANEL);
+		CHECK(C.mo.feed_ov == 80 && motion_rapid_ov(&C.mo) == 70);
+		rp.delta = 60; act(C_OVERRIDE, &rp, SRC_PANEL);          /* never above 100 */
+		CHECK(motion_rapid_ov(&C.mo) == 100 && C.mo.rapid_free);
+		rp.delta = -20; act(C_OVERRIDE, &rp, SRC_PANEL);         /* 80 = what the feed gives: linked */
+		CHECK(!C.mo.rapid_free && motion_rapid_ov(&C.mo) == 80);
+		ov.delta = -10; act(C_OVERRIDE, &ov, SRC_PANEL);
+		CHECK(motion_rapid_ov(&C.mo) == 70);
+		ov.delta = 30; act(C_OVERRIDE, &ov, SRC_PANEL);
+		CHECK(C.mo.feed_ov == 100 && motion_rapid_ov(&C.mo) == 100);
+	}
 
 	/* --- homing against the simulated switches: Z, X, Y --- */
 	CHECK(act(C_HOME, NULL, SRC_PANEL) && C.m == M_HOMING);

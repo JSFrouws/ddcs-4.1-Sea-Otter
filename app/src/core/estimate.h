@@ -52,6 +52,10 @@ double est_span(const program_t *p, int a, int b, int ov);
  * otherwise the whole run. -1 = not known (no program, feed override 0 %), -2 = still being
  * worked out. */
 double est_now(bool *left);
+/* seconds until the program next stops for another tool (an M6 for a tool that is not in),
+ * from the running line, or from where Start begins; -1 = none ahead, not known yet, or a
+ * multi-part job (its parts take turns per tool). *tool: which tool */
+double est_to_tool(int *tool);
 /* The start correction (the way from where the machine stands to the program's start) is
  * normally worked out in the background once the machine has stood still for a second;
  * this computes it now, in one go (tests, and anything that must not wait). */

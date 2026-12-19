@@ -100,6 +100,8 @@ void ui_view_place(const pv_t *v, int part, double o[3])
  * box and two blits of the pane come on top once per build. Each vertex of each JOB part
  * counts. Not measured on the unit: scale it there if a frame is still too long. */
 #define VIEW_SLICE 4000
+#define VIEW_STILL 8                 /* x as many per frame while nothing moves */
+int ui_view_still = VIEW_STILL;          /* tests set 1: every frame the same slice */
 int ui_view_slice = VIEW_SLICE;          /* tests set it very high for a picture drawn in one go */
 int ui_view_builds, ui_view_slices;      /* counters (tests): builds started, slices drawn */
 
@@ -193,7 +195,11 @@ void ui_view_render(fb_t *fb, int x, int y, int w, int h, bool mini)
 			ui_view_builds++;
 		}
 		bool done;
-		STALL_WATCH("view:slice", done = draw_path(&wf, x, y, w, h, mini, ui_view_slice));
+		/* nothing moves: no motion to keep fed, so a frame may draw much more of it (owner
+		 * 2026-12-19: a redraw of an 82 000-line program took far too long while stopped) */
+		bool still = C.m != M_RUN && !C.mo.active && motion_idle(&C.mo);
+		int budget = still && ui_view_slice < 1000000 ? ui_view_slice * ui_view_still : ui_view_slice;
+		STALL_WATCH("view:slice", done = draw_path(&wf, x, y, w, h, mini, budget));
 		ui_view_slices++;
 		if (done) {                                      /* complete: it becomes the cache */
 			vc.x0 = x0; vc.y0 = y0; vc.x1 = x1; vc.y1 = y1;

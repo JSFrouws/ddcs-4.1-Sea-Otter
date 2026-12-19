@@ -97,6 +97,7 @@ void ui_editor_key(pkey_t k, bool shift);
 void ui_editor_turn(int n);
 void ui_editor_render(fb_t *fb);
 void ui_view_render(fb_t *fb, int x, int y, int w, int h, bool mini);
+extern int ui_view_still;            /* x as many vertices per frame while nothing moves */
 extern int ui_view_slice;            /* path vertices drawn per frame while a toolpath picture is built */
 extern int ui_view_builds, ui_view_slices;   /* counters: builds started, slices drawn */
 void ui_view_invalidate(void);       /* the cached picture and a build under way are dropped */
@@ -154,6 +155,15 @@ int ui_pane_step(int d);      /* the pane Tab (d = 1) or Shift+Tab (d = -1) goes
 void run_probe_poll(void);   /* a directional probe done: ask the value of the touch point */
 bool ui_edit_modal(void);                           /* an edit dialog is up: the pendant never jogs */
 int ui_pend_axis(void);
+bool ui_ov_mode(void);                              /* running / on hold: the axis switch picks an override */
+bool ui_jog_free(void);                             /* the state lets the axes be jogged */
+int ui_pend_ov(void);                               /* the override the pendant has picked (0 feed, 1 spindle, 2 rapid), else -1 */
+/* the pendant's X / Y / Z in a coloured balloon: on the axes while they can be jogged, on the
+ * overrides while a program runs - it marks what the switch position acts on */
+#define COL_AX_X RGB(0xff, 0x6e, 0x8a)
+#define COL_AX_Y RGB(0x4c, 0xdc, 0x8c)
+#define COL_AX_Z RGB(0x5a, 0xa2, 0xff)
+void ui_balloon(fb_t *fb, int cx, int cy, int r, int axis, const font_t *fn);
 /* not running: the line picked in the listing (scrolled to, or the resume point); -1 = none.
  * Lines before it are drawn dark orange in the listing and the toolpath, and a dot marks
  * where that line's move ends. */

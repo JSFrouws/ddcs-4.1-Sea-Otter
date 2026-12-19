@@ -10,13 +10,15 @@
 #define MOTION_SUBSTEP 0.010
 
 int rapid_override(int feed_ov) { return feed_ov < 100 ? feed_ov : 100; }
+int motion_rapid_ov(const motion_t *m) { return m->rapid_free ? m->rapid_ov : rapid_override(m->feed_ov); }
 
 void motion_init(motion_t *m, fpga_t *f, const double mpos[NAXES])
 {
 	memset(m, 0, sizeof *m);
 	m->f = f;
 	m->fpga_mode = -1;                                   /* told on the first tick */
-	m->feed_ov = m->spin_ov = m->last_ov = 100;
+	m->feed_ov = m->spin_ov = m->rapid_ov = 100; m->rapid_free = false;
+	m->last_ov = 100 * 1000 + 100;
 	m->replan_from = -1; m->applied_pct = -1;
 	for (int a = 0; a < NAXES; a++) motion_set_pos(m, a, mpos[a]);
 }
@@ -173,7 +175,7 @@ double motion_curve_limit(const struct plan *A, const struct plan *B, double len
 
 static double ov_of(const motion_t *m, const struct plan *p)
 {
-	return (p->rapid ? rapid_override(m->feed_ov) : m->feed_ov) / 100.0;
+	return (p->rapid ? motion_rapid_ov(m) : m->feed_ov) / 100.0;
 }
 
 /* speed with the override applied, never above what the axes / FPGA can sustain */
@@ -623,7 +625,8 @@ static double land_decel(double v, double a, double ve, double rem, double J)
 
 static void run_lines(motion_t *m, double dt)
 {
-	if (m->feed_ov != m->last_ov) { m->last_ov = m->feed_ov; if (m->qn) m->replan_from = 0; }
+	int ovk = m->feed_ov * 1000 + motion_rapid_ov(m);      /* either override changed: plan again */
+	if (ovk != m->last_ov) { m->last_ov = ovk; if (m->qn) m->replan_from = 0; }
 	replan(m);
 	m->applied_pct = -1;
 	double budget = dt;

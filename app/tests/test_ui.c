@@ -384,6 +384,34 @@ void test_ui(void)
 		CHECK(C.mo.feed_ov == 96);
 		C.pend.mult = m0;
 	}
+	{	/* running: the axis switch picks the override - X feed, Y spindle, Z rapid (owner 2026-12-19) */
+		int f0 = C.mo.feed_ov, s0 = C.mo.spin_ov;
+		double p0[NAXES]; memcpy(p0, C.mo.pos, sizeof p0);
+		CHECK(ui_ov_mode() && !C.mo.rapid_free);
+		pd.axis = 0; C.pend.axis = 0; C.pend.held = true;
+		ui_pendant(&pd, -4);
+		CHECK(C.mo.feed_ov == f0 + 2 && motion_rapid_ov(&C.mo) == f0 + 2 && ui_pend_ov() == 0);
+		pd.axis = 1; C.pend.axis = 1;
+		ui_pendant(&pd, -4);
+		CHECK(C.mo.spin_ov == s0 + 2 && C.mo.feed_ov == f0 + 2 && ui_pend_ov() == 1);
+		pd.axis = 2; C.pend.axis = 2;
+		ui_pendant(&pd, 8);                          /* rapid down 4 %: on its own */
+		CHECK(C.mo.rapid_free && motion_rapid_ov(&C.mo) == f0 - 2 && C.mo.feed_ov == f0 + 2 && ui_pend_ov() == 2);
+		ui_render(&fb); snap("run-override-rapid-free");
+		pd.axis = 0; C.pend.axis = 0;
+		ui_pendant(&pd, 4);                          /* the feed alone */
+		CHECK(C.mo.feed_ov == f0 && motion_rapid_ov(&C.mo) == f0 - 2);
+		pd.axis = 2; C.pend.axis = 2;
+		ui_pendant(&pd, -4);                         /* rapid back to the feed's value: linked again */
+		CHECK(!C.mo.rapid_free && motion_rapid_ov(&C.mo) == f0);
+		pd.axis = 3; C.pend.axis = 3;
+		ui_pendant(&pd, -8);                         /* the 4th position: nothing, and never a jog */
+		CHECK(C.mo.feed_ov == f0 && C.mo.spin_ov == s0 + 2 && !C.mo.rapid_free);
+		pd.axis = 1; C.pend.axis = 1; ui_pendant(&pd, 4);
+		CHECK(C.mo.spin_ov == s0);
+		ui_render(&fb); snap("run-override-linked");
+		pd.axis = -1; C.pend.axis = -1; C.pend.held = false;
+	}
 	pd.axis = 0;
 	double x0 = C.mo.pos[AX_X];
 	ui_pendant(&pd, 40);                             /* X selected while running: refused */

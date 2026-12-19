@@ -548,3 +548,21 @@ double est_now(bool *left)
 	for (int s = seg; s < nseg; s++) t += est_span(p, seg_first(p, s), seg_end(p, s), ov) * parts;
 	return margin(p, fmax(t + first, 0));
 }
+
+double est_to_tool(int *tool)
+{
+	const program_t *p = &C.prog;
+	int ov = C.mo.feed_ov;
+	if (!p->loaded || !p->est_cum || ov <= 0 || !p->ntc || SET.tc_mode == 2 || ctl_job_parts() >= 2) return -1;
+	bool run = C.m == M_RUN || C.m == M_HOLD || C.m == M_TOOL;
+	int from = run ? C.mo.line : C.resume_line > 0 ? C.resume_line : 0;
+	int in = C.m == M_TOOL ? C.tc_tool : WD.loaded_tool;
+	for (int i = 0; i < p->ntc && i < PROG_MAX_TC; i++) {
+		if (p->tc_line[i] < from || (run && p->tc_line[i] == from) || p->tc_tool[i] == in) continue;
+		double t = est_span(p, from, p->tc_line[i], ov);
+		if (t < 0) return -1;
+		*tool = p->tc_tool[i];
+		return p->exact_cum ? t * EST_XMARGIN : t * EST_MARGIN;
+	}
+	return -1;
+}

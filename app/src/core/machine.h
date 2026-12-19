@@ -27,7 +27,7 @@ typedef struct {
 	double dist;            /* jog step (mm); 0 with cont = continuous */
 	                        /* kind 1 with C_GOTOZERO: Z up to the safe height only */
 	bool cont;
-	int kind, delta;        /* override: kind 0 feed, 1 spindle; delta in % */
+	int kind, delta;        /* override: kind 0 feed, 1 spindle, 2 rapid; delta in % */
 	const char *path;       /* load */
 	const char *text; size_t len;  /* load from API upload */
 } arg_t;
@@ -141,6 +141,7 @@ const char *ctl_setter_why_not(void);                  /* NULL = probe input set
 bool ctl_setter_ref_ok(void);                          /* the tool in now is measured for the current work Z */
 void ctl_setter_start(int why);
 void ctl_toast(bool bad, const char *fmt, ...);
+uint32_t ctl_toast_ms(void);                           /* how long the message in C.msg stays up */
 void ctl_run_start_assumed(void);
 bool ctl_probe_active(void);                           /* the probe input reads touched (false: none set) */                     /* run_start = what the load assumes */
 void ctl_run_start_at(int wcs, double out[NAXES]);    /* the program's start on part wcs (machine) */

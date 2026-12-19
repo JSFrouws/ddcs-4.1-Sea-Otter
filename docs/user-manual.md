@@ -39,7 +39,7 @@ Remote access with a password: [ssh-setup.md](ssh-setup.md).
 ├ F1 ─┬ F2 ─┬ F3 ─┬ F4 ─┬ F5 ─┬ F6 ─┬ F7 ─┬ build ───────────────────────┤
 ```
 
-- **Top right**: active work offset (G54…), `Homed ✓/—`, and the machine **state**
+- **Top right**: active work offset (G54…), `Homed XYZA` or, in amber, `NOT HOMED!`, and the machine **state**
   (READY, RUN, HOLD, TOOL CHANGE, E-STOP, LIMIT, DRIVES OFF, SIMULATE…).
 - **Soft keys F1–F7** along the bottom: their labels change per screen. **F7 is always
   Page R**: it opens the **screen menu** (below). With **Shift** lit the keys show their second functions; a key turns amber
@@ -71,7 +71,8 @@ Remote access with a password: [ssh-setup.md](ssh-setup.md).
   screen while nothing runs, *pane 1/2* and *2/2* while a program runs or is paused (the jog
   pane is skipped then).
 - **Toasts** (white box near the bottom): the result of what you just did, or why a key
-  was refused. Nothing is refused silently.
+  was refused. Nothing is refused silently. A message stays until the next one comes, at
+  most 5 s (a refusal 7 s), or 0.3 s per character when that is longer (30 s at most).
 
 ## 2. Keys
 
@@ -255,11 +256,22 @@ tool change, during homing, a Goto move or probing, and during the countdown of 
 start the key is greyed out and a press says why.
 
 ### 3.5 During the run
-- **Overrides**: pendant switch OFF + hold the dead-man + turn the wheel:
-  **X1 = feed**, **X10 = spindle** (2 % per click). **X100** changes nothing here.
+- **Overrides**: while the program runs or is on hold nothing can be jogged, so the pendant's
+  axis switch picks an override: **X = feed**, **Y = spindle**, **Z = rapid**. Hold the
+  dead-man and turn the wheel: 2 % per click. A coloured balloon with X, Y or Z stands in
+  front of each bar while the program runs, and the picked one lights up. The same balloons
+  stand around the X, Y and Z of the coordinates whenever the axes can be jogged (Run and
+  Jog screens): the balloon shows what the switch position acts on right now.
+  With the switch on OFF the wheel still sets **X1 = feed**, **X10 = spindle** (**X100**
+  changes nothing).
   Feed and spindle go up to **300 %**. The bars stop at 200 % and the number shows the rest
-  in amber. **Rapid follows the feed down** and never goes above 100 %. Its bar is half
-  width, so 100 % lines up on all three bars.
+  in amber. The rapid bar is half width, so 100 % lines up on all three bars.
+- **Feed and rapid are linked** (a chain symbol behind *Feed* and *Rapid*): the rapid follows
+  the feed down and never goes above 100 %. Turning the rapid itself (switch on Z) **unlinks**
+  it: the chain on *Rapid* is struck through and the feed no longer moves it. **To link them
+  again**, turn the rapid back to the value the feed would give it (the feed's percentage, or
+  100 % when the feed is above 100): the message says *follows the feed again*. The run-time
+  estimate assumes the linked rapid.
 - **The speed is capped** at what the controller can actually deliver (960 mm/min per axis
   at 2000 steps/mm). A higher F or override runs at the cap.
 - **Run time** (top right of the toolpath): *estimate* while idle (the whole program, every
@@ -272,6 +284,9 @@ start the key is greyed out and a press says why.
   simpler model is shown (a little long); for very long programs the exact one follows within
   minutes. *…* means it is still being worked out. The operator's tool changes are not in it;
   *+ N tool changes* is shown below it instead.
+- **Time to the next tool change**: *T2 change in 0:41:10*, below the run time: how long
+  until the program stops for a tool that is not in. Before Start it counts from the line
+  Start begins at. Not shown for a multi-part job.
 - **Start and Pause show which one can be pressed**: while the program runs **F1 Start** is
   greyed out (a press only says *Already running*) and **F2 Pause** is lit; while nothing
   runs Pause is greyed out and Start is lit. On hold both are lit: Start continues, F2 reads
@@ -790,7 +805,7 @@ right now, the LEDs and the FPGA position counters. **F6** or **Cancel** goes ba
 |---|---|
 | Wheel, dead-man released | **Moves the focus**: list items, settings, digit cursor, view |
 | Wheel, dead-man held, switch OFF | **Changes** the focused value; while running: overrides (X1 feed, X10 spindle, X100 nothing; § 3.5), or scrolls the listing when the Program pane browses |
-| Wheel, dead-man held, switch X/Y/Z/4 | **Jogs** that axis 0.001 / 0.01 / 0.1 mm per count (refused while running) |
+| Wheel, dead-man held, switch X/Y/Z/4 | **Jogs** that axis 0.001 / 0.01 / 0.1 mm per count. While running or on hold: **X feed, Y spindle, Z rapid** override, 2 % per click (§ 3.5); 4 does nothing |
 | Quick press of the dead-man (switch OFF) | **Enter** on the focused item |
 | **Jog screen**: dead-man held, switch X/Y/Z/4 | That axis's row lights up in a soft amber (on Jog and Run) and the jog pane is focused: only then does the wheel jog |
 | **Jog screen**: dead-man held, switch OFF | The **Jog setup** pane is focused: the wheel changes the setup (edge Ø, step, jog speed), never jogs |

@@ -58,6 +58,18 @@ void ctl_toast(bool bad, const char *fmt, ...)
 	C.msg_bad = bad; C.msg_t = now_ms(); C.msg_ms = 0;
 }
 
+/* A message stays until the next one, at most: twice what it was (7 s a refusal, 5 s a note),
+ * or 0.3 s per character if that is longer, 30 s at most (owner 2026-12-19: a refused Start
+ * was a 7 cm line, gone before it was read). A caller's own time (msg_ms) stands. */
+uint32_t ctl_toast_ms(void)
+{
+	if (C.msg_ms) return C.msg_ms;
+	uint32_t base = C.msg_bad ? 7000u : 5000u, n = 0;
+	for (const char *s = C.msg; *s; s++) if ((*s & 0xc0) != 0x80) n++;   /* characters, not UTF-8 bytes */
+	uint32_t t = n * 300u;
+	return t < base ? base : t > 30000u ? 30000u : t;
+}
+
 double ctl_work(int a) { return C.mo.pos[a] - WD.wcs[WD.active].off[a]; }
 
 int ctl_cur_line(void)
@@ -704,8 +716,14 @@ static void effect(cmd_t c, const arg_t *a, mstate_t from, src_t src)
 		break;
 	}
 	case C_OVERRIDE:
-		/* up to 300 % (user: rescues a program with odd F/S values); rapid stays min(feed, 100) */
+		/* up to 300 % (user: rescues a program with odd F/S values). The rapid follows the feed,
+		 * min(feed, 100), until it is set on its own (owner 2026-12-19); it follows again as
+		 * soon as it is brought back to the value the feed gives it */
 		if (a->kind == 0) C.mo.feed_ov = CLAMP(C.mo.feed_ov + a->delta, 0, 300);
+		else if (a->kind == 2) {
+			C.mo.rapid_ov = CLAMP(motion_rapid_ov(&C.mo) + a->delta, 0, 100);
+			C.mo.rapid_free = C.mo.rapid_ov != rapid_override(C.mo.feed_ov);
+		}
 		else C.mo.spin_ov = CLAMP(C.mo.spin_ov + a->delta, 0, 300);
 		break;
 	case C_ESTOP_IN:
