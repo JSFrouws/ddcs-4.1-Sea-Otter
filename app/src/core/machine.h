@@ -152,6 +152,9 @@ double ctl_work(int axis);                             /* work position, active 
 /* M_TOOL: where Start (confirmed) goes back to - machine coordinates: a straight line to
  * (x, y, via_z), then down to z when via_z is higher. Returns the speed in mm/min. */
 double ctl_tc_target(double t[NAXES], double *via_z);
+double ctl_tc_travel_z(int wcs);                       /* the height a tool change travels at (machine Z) */
+double ctl_tc_z(int wcs);                              /* the Z a tool change by hand goes up to (machine) */
+bool ctl_tc_cap_z(double t[NAXES], double from_z, int wcs, double *via_z);   /* the return never goes up to the program's Z */
 int ctl_prog_wcs(void);
 /* multi-part job: how many JOB parts count (0 when the program switches G54-G59 itself), and the
  * part to resume / show progress on: the active WCS when it is a JOB part, else the last one cut */

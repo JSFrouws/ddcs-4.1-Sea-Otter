@@ -181,7 +181,6 @@ const char *can(cmd_t c, const arg_t *a, src_t src)
 				return "Switch the spindle off first - the tool goes onto the setter";
 			double t[NAXES], via;
 			ctl_tc_target(t, &via);
-			t[AX_Z] = fmax(t[AX_Z], via);
 			const char *w = target_outside(t);
 			if (w) return w;
 		}
@@ -330,12 +329,47 @@ int ctl_prog_wcs(void) { return C.gc.force_wcs >= 0 ? C.gc.force_wcs : C.gc.wcs;
 /* The program position the change returns to: where the program is (C.gc.pos - the feeder
  * waits at the M6, so it is exactly that line), moved by any work offset change made during
  * the change (a Z touch-off with the new tool), so the WORK position is the same. */
+/* The height a tool change travels at (machine Z): the work's safe height and, in a real
+ * run, the height a run starts at - clear of everything the program does itself. */
+double ctl_tc_travel_z(int w)
+{
+	double h = WD.wcs[w].off[AX_Z] + SET.safe_z;
+	if (C.run_mode == ARM_RUN && !C.macro_on && !C.prog.incremental) h = fmax(h, ctl_start_z(w));
+	return h;
+}
+
+/* The Z a tool change by hand goes up to (machine): Settings > Tool change > Tool change Z
+ * when homed (owner 2026-12-19: normally G53 Z-20), kept 1 mm under the top of the travel,
+ * where the switch sits; never under the work's safe height. Not homed: the safe height. */
+double ctl_tc_z(int w)
+{
+	double safe = WD.wcs[w].off[AX_Z] + SET.safe_z;
+	if (!C.homed) return safe;
+	double z = SET.tc[2];
+	if (SET.ax[AX_Z].soft_max > SET.ax[AX_Z].soft_min) z = fmin(z, SET.ax[AX_Z].soft_max - 1.0);
+	return fmax(z, safe);
+}
+
+/* Back from a tool change: Z never goes UP to the program's position. A program that
+ * retracted to the top before its M6 (a CAM post's G53 G0 Z0) would send the return onto the
+ * Z switch (owner 2026-12-19: LIMIT after the tool change). The return ends at the travel
+ * height instead - `from_z` or ctl_tc_travel_z, the higher - and the program goes on from
+ * there: that is above everything it does itself. True when the Z was changed. */
+bool ctl_tc_cap_z(double t[NAXES], double from_z, int w, double *via_z)
+{
+	double via = fmax(from_z, ctl_tc_travel_z(w));
+	*via_z = via;
+	if (t[AX_Z] <= via + 1e-9) return false;
+	t[AX_Z] = via;
+	return true;
+}
+
 double ctl_tc_target(double t[NAXES], double *via_z)
 {
 	int w = ctl_prog_wcs();
 	for (int a = 0; a < NAXES; a++) t[a] = C.gc.pos[a] + WD.wcs[w].off[a] - C.tc_off[w][a];
 	if (C.run_mode == ARM_TRYCUT) t[AX_Z] = ctl_trycut_z();
-	*via_z = fmax(t[AX_Z], WD.wcs[w].off[AX_Z] + SET.safe_z);
+	ctl_tc_cap_z(t, C.mo.pos[AX_Z], w, via_z);
 	double v = SET.ax[AX_X].max_speed;
 	for (int a = 1; a < 3; a++) v = fmin(v, SET.ax[a].max_speed);
 	return v * 60 * SET.tc_return_pct / 100.0;             /* a feed, mm/min */
@@ -371,10 +405,15 @@ static void tc_resume(void)
 		motion_push(&C.mo, &s);
 	}
 	if (C.gc.coolant && C.run_mode != ARM_SIM) { gc_op_t s = { .kind = OP_COOLANT, .ival = C.gc.coolant }; motion_push(&C.mo, &s); }
+	/* Z up to the travel height first, across at that height, then down (owner 2026-12-19; it
+	 * was one straight line from wherever the tool had been jogged to) - at the return speed */
 	double p[NAXES];
-	memcpy(p, t, sizeof p);
-	p[AX_Z] = via;
-	motion_move_to(&C.mo, p, v, false);                 /* user: in a straight line, at the return speed */
+	memcpy(p, C.mo.pos, sizeof p);
+	if (via > p[AX_Z] + 1e-9) { p[AX_Z] = via; motion_move_to(&C.mo, p, v, false); }
+	if (fabs(p[AX_X] - t[AX_X]) > 1e-9 || fabs(p[AX_Y] - t[AX_Y]) > 1e-9 || fabs(p[AX_A] - t[AX_A]) > 1e-9) {
+		p[AX_X] = t[AX_X]; p[AX_Y] = t[AX_Y]; p[AX_A] = t[AX_A];
+		motion_move_to(&C.mo, p, v, false);
+	}
 	if (via > t[AX_Z] + 1e-9) motion_move_to(&C.mo, t, v, false);
 	C.tc_state = TC_NONE; C.tc_confirm = false; C.feed_wait = false;
 	C.pause_msg[0] = 0;
@@ -815,8 +854,8 @@ bool act(cmd_t c, const arg_t *a, src_t src)
 		C.tc_confirm = true;
 		if (measure) ctl_toast(false, "Start again: T%d is measured on the tool setter, then straight back to X%.3f Y%.3f at %.0f mm/min",
 			C.tc_tool, t[AX_X] - o[AX_X], t[AX_Y] - o[AX_Y], v);
-		else ctl_toast(false, "Start again: straight to X%.3f Y%.3f Z%.3f at %.0f mm/min, then T%d continues",
-			t[AX_X] - o[AX_X], t[AX_Y] - o[AX_Y], via - o[AX_Z], v, C.tc_tool);
+		else ctl_toast(false, "Start again: at Z%.3f to X%.3f Y%.3f, %.0f mm/min, then T%d continues",
+			via - o[AX_Z], t[AX_X] - o[AX_X], t[AX_Y] - o[AX_Y], v, C.tc_tool);
 		return true;
 	}
 	if (measure) {                                        /* confirmed: measure, then setter_done() starts */

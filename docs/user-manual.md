@@ -453,15 +453,22 @@ move yet, Z stays up there and the first move starts from it.
 *Settings › Tool change › On M6* chooses what an `M6 T…` in the program does:
 
 **Pause: change by hand** (default):
-1. The spindle stops, Z goes up to the **safe height** (or, with *Change the tool at ›
-   Tool-change position*, to that position in machine coordinates; needs a homed machine).
+1. The spindle stops, Z goes up to the **tool-change Z**: *Settings › Tool change › Tool
+   change Z (machine)*, a G53 height, −20 by default and kept 1 mm under the top of the Z
+   travel. Z never goes down for it. A machine that is not homed goes to the work's safe
+   height instead. With *Change the tool at › Tool-change position* it then goes to that
+   position in machine coordinates (needs a homed machine).
 2. The state becomes **TOOL CHANGE** and the amber banner says which tool to put in.
 3. **Jogging is allowed**: **Mode** → Jog, jog, change the tool, and touch off Z with the new
    tool (**Shift + Z−**) if its length differs. In a multi-part job, a Z touch-off on one part
    is applied to the other parts too: it's the same tool.
-4. **F1 Start** shows **"Back to the program?"**: a straight line to the position the
-   program stopped at (at least the safe height, then straight down if lower), the speed,
-   and the tool. **F1 Start or Enter** goes, **Cancel** stays. Jogging after the question
+4. **F1 Start** shows **"Back to the program?"**: the height it travels at, the position the
+   program stopped at, the speed, and the tool. Z first goes up to the travel height if it
+   is lower (the height a run starts at: 10 mm above the program's own highest Z), then
+   straight across at that height, then down to the program's Z. It **never goes up** to
+   the program's Z: a program that retracted to the top before its M6 (`G53 G0 Z0`) goes
+   on from the travel height. The same holds after a tool-change macro: from where the
+   macro leaves the tool, the return never goes up. **F1 Start or Enter** goes, **Cancel** stays. Jogging after the question
    cancels it: Start asks again with the new route.
 5. The return speed is *Settings › Tool change › Return at* (% of rapid, default 50 %). The
    spindle and coolant come back on as the program had them before the return move starts.

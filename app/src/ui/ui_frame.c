@@ -262,7 +262,7 @@ static void tc_prompt(fb_t *fb)
 	char b[160], px[24], py[24], pz[24];
 	gfx_text(fb, &font_20, x + 18, y + 12, COL_AMBER, "Back to the program?");
 	fmt_pos(px, sizeof px, t[AX_X] - o[AX_X]); fmt_pos(py, sizeof py, t[AX_Y] - o[AX_Y]); fmt_pos(pz, sizeof pz, via - o[AX_Z]);
-	snprintf(b, sizeof b, "Straight line to  X %s   Y %s   Z %s   (G%d)", px, py, pz, 54 + w);
+	snprintf(b, sizeof b, "At Z %s to  X %s   Y %s   (G%d)", pz, px, py, 54 + w);
 	gfx_text_fit(fb, &font_16, x + 18, y + 48, bw - 36, COL_TXT, b);
 	if (via > t[AX_Z] + 1e-9) { fmt_pos(pz, sizeof pz, t[AX_Z] - o[AX_Z]); snprintf(b, sizeof b, "then down to Z %s", pz); }
 	else b[0] = 0;
