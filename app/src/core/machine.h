@@ -144,6 +144,7 @@ void ctl_toast(bool bad, const char *fmt, ...);
 void ctl_run_start_assumed(void);
 bool ctl_probe_active(void);                           /* the probe input reads touched (false: none set) */                     /* run_start = what the load assumes */
 void ctl_run_start_at(int wcs, double out[NAXES]);    /* the program's start on part wcs (machine) */
+double ctl_start_z(int wcs);                           /* the Z a real run first lifts to: its own max Z (G53 / G28 moves apart) + 10 mm, at most the top of travel (machine) */
 bool ctl_axis_range(int axis, double *lo, double *hi);   /* soft + bench limits in force; false = none */
 double ctl_trycut_z(void);                             /* TryCut: clearance level above the work plane */
 double ctl_work(int axis);                             /* work position, active WCS */

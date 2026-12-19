@@ -60,6 +60,7 @@ int program_load_text(program_t *p, const char *name, const char *text, size_t l
 	p->pv_wcs0 = -1;
 	add_pv(p, last, WD.active, 0, true, true, 0);
 	for (int a = 0; a < 3; a++) { p->lo[a] = 1e30f; p->hi[a] = -1e30f; p->mlo[a] = 1e30f; p->mhi[a] = -1e30f; }
+	p->zclear = -1e30f;
 	int r;
 	/* retracts: a rapid move up to a Z (work) - counted per height, the lines kept */
 	enum { RMAX = 20000, ZMAX = 64 };
@@ -67,7 +68,7 @@ int program_load_text(program_t *p, const char *name, const char *text, size_t l
 	float zv[ZMAX]; int zc[ZMAX], nz = 0;
 	double lastz = SET.safe_z;
 	while ((r = gc_next(&g, &op)) > 0) {
-		if (op.kind == OP_LINE && p->pv_wcs0 < 0) p->pv_wcs0 = g.wcs;
+		if (op.kind == OP_LINE && p->pv_wcs0 < 0) { p->pv_wcs0 = g.wcs; p->probe_first = op.probe; }
 		const double *off = WD.wcs[g.wcs].off;              /* this move's own WCS */
 		if (op.kind == OP_LINE) {
 			double z = op.end[AX_Z] - off[AX_Z];
@@ -98,6 +99,7 @@ int program_load_text(program_t *p, const char *name, const char *text, size_t l
 			float w = (float)(op.end[a] - off[a]);
 			if (w < p->mlo[a]) p->mlo[a] = w;
 			if (w > p->mhi[a]) p->mhi[a] = w;
+			if (a == AX_Z && g.mc_last != op.line && w > p->zclear) p->zclear = w;
 		}
 		if (!op.rapid) for (int a = 0; a < 3; a++) {
 			float w = (float)(tip[a] - off[a]);

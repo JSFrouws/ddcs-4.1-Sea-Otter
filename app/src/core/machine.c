@@ -371,6 +371,19 @@ void ctl_run_start_at(int w, double out[NAXES])
 	for (int a = 0; a < NAXES; a++) out[a] = C.run_start[a] + WD.wcs[w].off[a];
 }
 
+/* The height a real run first lifts Z to, machine coordinates (owner 2026-12-19, after a
+ * first rapid went from beside the stock straight through it): 10 mm above the highest Z
+ * the program goes to, rapids included, but never above the top of the Z travel. It stops
+ * 1 mm short of that top: the Z home / limit switch sits there, and running onto it ends
+ * the run in LIMIT. */
+#define START_CLEAR_MM 10.0
+#define START_TOP_GAP_MM 1.0
+double ctl_start_z(int w)
+{
+	double top = (SET.ax[AX_Z].soft_max > SET.ax[AX_Z].soft_min ? SET.ax[AX_Z].soft_max : 0) - START_TOP_GAP_MM;
+	return fmin(WD.wcs[w].off[AX_Z] + (C.prog.zclear > -1e29f ? C.prog.zclear : C.prog.mhi[2]) + START_CLEAR_MM, top);
+}
+
 static void start_program(src_t src)
 {
 	C.run_from = C.resume_line > 0 ? C.resume_line : 0;   /* the view shows what was skipped */
@@ -388,6 +401,18 @@ static void start_program(src_t src)
 		if (C.resume_line > 0 && ctl_wcs_in_job(keep)) C.job_idx = keep;
 		if (C.resume_line > 0 && SET.job_order == 0) while (C.job_seg < C.prog.ntc && C.prog.tc_line[C.job_seg] <= C.resume_line) C.job_seg++;
 		C.gc.force_wcs = C.job_idx;
+	}
+	/* a real run of a program first lifts Z clear of everything the program does, and the
+	 * program begins there. Also a resume at a line before the program's first move: it came
+	 * back down to where the tool stood. Not a macro or a program that begins with a probing
+	 * move (a probe starts from where it was put) and not a G91 program (its moves are
+	 * relative to where it is started). */
+	double lifted[NAXES];
+	memcpy(lifted, C.mo.pos, sizeof lifted);
+	bool lift = C.armed == ARM_RUN && !C.macro_on && !C.prog.incremental && !C.prog.probe_first;
+	if (lift) {
+		lifted[AX_Z] = fmax(lifted[AX_Z], ctl_start_z(C.job_idx >= 0 ? C.job_idx : WD.active));
+		memcpy(C.gc.pos, lifted, sizeof lifted);
 	}
 	if (C.resume_line <= 0) {                         /* a fresh run: this is the program's start */
 		C.run_start_wcs = C.job_idx >= 0 ? C.job_idx : WD.active;
@@ -408,6 +433,7 @@ static void start_program(src_t src)
 		double p[NAXES];
 		memcpy(p, C.mo.pos, sizeof p);
 		p[AX_Z] = fmax(p[AX_Z], WD.wcs[w].off[AX_Z] + SET.safe_z);
+		if (lift) p[AX_Z] = fmax(p[AX_Z], ctl_start_z(w));
 		motion_move_to(&C.mo, p, 0, true);
 		p[AX_X] = C.gc.pos[AX_X]; p[AX_Y] = C.gc.pos[AX_Y]; p[AX_A] = C.gc.pos[AX_A];
 		motion_move_to(&C.mo, p, 0, true);
@@ -427,8 +453,10 @@ static void start_program(src_t src)
 			p[AX_Z] = ctl_trycut_z();
 			motion_move_to(&C.mo, p, 0, true);
 		}
+		bool up = lift && lifted[AX_Z] > C.mo.pos[AX_Z] + 1e-9;
+		if (up) motion_move_to(&C.mo, lifted, 0, true);
 		ctl_toast(false, "%s%s", src == SRC_API ? "Started by agent - " : "",
-			C.armed == ARM_RUN ? "Program started" : C.armed == ARM_TRYCUT ? "TryCut: spindle off, Z at clearance" : "Simulating - no motion");
+			C.armed == ARM_RUN ? up ? "Program started: Z up first, clear of the program" : "Program started" : C.armed == ARM_TRYCUT ? "TryCut: spindle off, Z at clearance" : "Simulating - no motion");
 	}
 }
 
