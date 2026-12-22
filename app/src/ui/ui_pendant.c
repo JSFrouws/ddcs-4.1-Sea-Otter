@@ -1,10 +1,11 @@
 /* Pendant (optional - every action also has a panel key):
  *   wheel, hold released ........ MOVE: cursor / list focus / turn the view, never changes values
  *   wheel, hold, axis OFF ........ CHANGE: digit, field value, tilt, program scrub (X1/X10/X100);
- *                                  while running: X1 feed %, X10 spindle %, X100 nothing;
+ *                                  while running: nothing (the overrides are on X / Y / Z);
  *                                  Run's Program pane while it browses (Enter there, or on
  *                                  Hold): the wheel scrolls the listing, no override
- *   wheel, hold, axis X/Y/Z/4 .... JOG 0.001 / 0.010 / 0.100 mm per detent (state machine permitting)
+ *   wheel, hold, axis X/Y/Z/4 .... JOG 0.001 / 0.010 / 0.100 mm per detent (state machine permitting);
+ *                                  while running or on hold: X feed %, Y spindle %, Z rapid %, 2 % per detent
  *   quick press of hold (< quick_ms, no turning, axis OFF) = Enter on the focused item
  * Positions 5 and 6 of the axis switch have no wires: they read exactly like OFF.
  * Jog screen (user 2026-10-22): holding with an axis picked marks that axis (diamond) and
@@ -24,6 +25,26 @@ bool ui_edit_modal(void)
 }
 
 int ui_pend_axis(void) { return SET.pendant && C.pend.held && !ui_edit_modal() ? C.pend.axis : -1; }
+
+/* While a program runs or is on hold nothing can be jogged, so the axis switch picks an
+ * override instead: X feed, Y spindle, Z rapid (owner 2026-12-19). */
+bool ui_ov_mode(void) { return C.m == M_RUN || C.m == M_HOLD; }
+bool ui_jog_free(void) { return C.m == M_IDLE || C.m == M_TOOL || C.m == M_LIMIT; }
+int ui_pend_ov(void) { int a = ui_pend_axis(); return ui_ov_mode() && a >= 0 && a <= 2 ? a : -1; }
+
+/* one override, `n` detents of 2 %; kind 0 feed, 1 spindle, 2 rapid */
+static void ov_turn(int kind, int n)
+{
+	bool was_free = C.mo.rapid_free;
+	arg_t a = { .kind = kind, .delta = n * 2 };
+	act(C_OVERRIDE, &a, SRC_PANEL);
+	int rp = motion_rapid_ov(&C.mo);
+	if (kind == 1) ctl_toast(false, "Spindle %d%%", C.mo.spin_ov);
+	else if (kind == 2 && C.mo.rapid_free) ctl_toast(false, "Rapid %d%%  ·  on its own; back at %d%% it follows the feed again", rp, rapid_override(C.mo.feed_ov));
+	else if (kind == 2) ctl_toast(false, was_free ? "Rapid %d%%  ·  follows the feed again" : "Rapid %d%%  ·  follows the feed", rp);
+	else if (C.mo.rapid_free) ctl_toast(false, "Feed %d%%  ·  rapid stays %d%% (set on its own)", C.mo.feed_ov, rp);
+	else ctl_toast(false, "Feed %d%%  ·  rapid %d%%", C.mo.feed_ov, rp);
+}
 
 static void synth_key(pkey_t k) { U.synth = true; ui_key(k); U.synth = false; }
 static void nav_key(int n, pkey_t up, pkey_t down) { synth_key(n > 0 ? down : up); }
@@ -45,11 +66,8 @@ void ui_pendant_change(int n)
 	if (U.ed.on) { ui_editor_turn(n); return; }
 	bool browse = U.screen == SCR_RUN && ui_pane() == 1 && !run_following();   /* the listing is the wheel's */
 	if ((C.m == M_RUN || C.m == M_HOLD) && !browse) {
-		int mult = C.pend.mult;
-		if (mult == 100) return;                                     /* X100 changes nothing here (owner: no 10 % feed steps) */
-		arg_t a = { .kind = mult == 10 ? 1 : 0, .delta = n * 2 };    /* 2 % per click: X1 feed, X10 spindle */
-		act(C_OVERRIDE, &a, SRC_PANEL);
-		ctl_toast(false, a.kind ? "Spindle %d%%" : "Feed %d%%  ·  rapid %d%%", a.kind ? C.mo.spin_ov : C.mo.feed_ov, rapid_override(C.mo.feed_ov));
+		/* switch on OFF while running: nothing (owner 2026-12-19; it was X1 feed, X10 spindle).
+		 * The overrides are on the switch's X / Y / Z, see ui_pendant */
 		return;
 	}
 	int p = ui_pane();
@@ -116,7 +134,9 @@ void ui_pendant(const pendant_t *pd, int counts)
 	if (detents) {
 		if (U.held) U.held_counts += detents > 0 ? detents : -detents;
 		if (!pd->held) ui_pendant_nav(detents);
-		else if (axis >= 0) {
+		else if (axis >= 0 && ui_ov_mode()) {                         /* X feed, Y spindle, Z rapid; the 4th: nothing */
+			if (axis <= 2) ov_turn(axis, detents);
+		} else if (axis >= 0) {
 			arg_t a = { .axis = axis, .dir = detents > 0 ? 1 : -1, .kind = 1,
 				.dist = (detents > 0 ? detents : -detents) * (pd->mult == 100 ? 0.1 : pd->mult == 10 ? 0.01 : 0.001) };
 			act(C_JOG, &a, SRC_PANEL);

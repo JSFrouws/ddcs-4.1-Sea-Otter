@@ -121,7 +121,7 @@ static void status(http_resp_t *r)
 		"\"message\":\"%s\",\"hmiMessage\":%s,\"driverWarning\":\"%s\",\"macro\":\"%s\",\"backend\":\"%s\",\"frame\":%u}",
 		STATE_NAMES[C.m], motion_idle(&C.mo) ? "false" : "true", C.homed ? "true" : "false", pos[0], pos[1], pos[2], pos[3], wp[0], wp[1], wp[2], wp[3], 54 + WD.active,
 		nm, C.prog.loaded ? "true" : "false", C.prog.nlines, ctl_cur_line() + 1,
-		C.mo.feed_ov, rapid_override(C.mo.feed_ov), C.mo.spin_ov, C.mo.applied_pct, C.spindle ? "true" : "false", C.rpm, C.coolant,
+		C.mo.feed_ov, motion_rapid_ov(&C.mo), C.mo.spin_ov, C.mo.applied_pct, C.spindle ? "true" : "false", C.rpm, C.coolant,
 		C.limit_axis >= 0 ? AXIS_CH[C.limit_axis] : '-', C.limit_dir, C.lim_dir[0], C.lim_dir[1], C.lim_dir[2], C.lim_dir[3], (const char *[]){ "run", "tryCut", "simulate" }[C.armed],
 		SET.remote_start ? "true" : "false", C.countdown, U.screen, (unsigned)ui_leds(),
 		C.fpos[0], C.fpos[1], C.fpos[2], C.fpos[3], (long long)C.mo.steps[0], (long long)C.mo.steps[1], (long long)C.mo.steps[2], (long long)C.mo.steps[3],
@@ -724,7 +724,8 @@ void api_handle(const http_req_t *q, http_resp_t *r)
 	if (!strcmp(p, "overrides")) {
 		if (jnum(b, "feed", &v)) { a.kind = 0; a.delta = (int)v - C.mo.feed_ov; if (can(C_OVERRIDE, &a, SRC_API)) { refuse(r, C_OVERRIDE, &a); return; } act(C_OVERRIDE, &a, SRC_API); }
 		if (jnum(b, "spindle", &v)) { a.kind = 1; a.delta = (int)v - C.mo.spin_ov; act(C_OVERRIDE, &a, SRC_API); }
-		resp_text(r, 200, "application/json", "{\"feed\":%d,\"rapid\":%d,\"spindle\":%d}", C.mo.feed_ov, rapid_override(C.mo.feed_ov), C.mo.spin_ov); return;
+		if (jnum(b, "rapid", &v)) { a.kind = 2; a.delta = (int)v - motion_rapid_ov(&C.mo); act(C_OVERRIDE, &a, SRC_API); }
+		resp_text(r, 200, "application/json", "{\"feed\":%d,\"rapid\":%d,\"rapidLinked\":%s,\"spindle\":%d}", C.mo.feed_ov, motion_rapid_ov(&C.mo), C.mo.rapid_free ? "false" : "true", C.mo.spin_ov); return;
 	}
 	if (!strcmp(p, "panel/instructions")) {
 		if (del) { C.agent.on = false; resp_text(r, 200, "application/json", "{\"ok\":true}"); return; }

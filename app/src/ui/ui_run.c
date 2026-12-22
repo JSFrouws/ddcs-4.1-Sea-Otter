@@ -13,10 +13,20 @@ void dro_row(fb_t *fb, int x, int y, int w, int a, const font_t *big)
 	char b[32], m[32];
 	fmt_pos(b, sizeof b, ctl_work(a));
 	fmt_pos(m, sizeof m, C.mo.pos[a]);
-	gfx_text(fb, &font_20, x + 12, y + (big->height - 26) / 2 + 2, COL_CYAN, (char[]){ AXIS_CH[a], 0 });
+	int ly = y + (big->height - 26) / 2 + 2;
+	if (ui_jog_free()) ui_balloon(fb, x + 12 + gfx_text_w(&font_20, (char[]){ AXIS_CH[a], 0 }) / 2, ly + font_20.height / 2, 13, a, &font_20);
+	else gfx_text(fb, &font_20, x + 12, ly, COL_CYAN, (char[]){ AXIS_CH[a], 0 });
 	/* simulation: the coordinates are fictitious - orange, so nobody takes them for the machine */
 	gfx_text_r(fb, big, x + w - 92, y, C.mo.dry ? COL_AMBER : COL_TXT, b);
 	gfx_text_r(fb, &font_12, x + w - 12, y + big->ascent - 12, C.mo.dry ? COL_AMBER : COL_DIM, m);
+}
+
+void ui_balloon(fb_t *fb, int cx, int cy, int r, int axis, const font_t *fn)
+{
+	static const uint16_t c[NAXES] = { COL_AX_X, COL_AX_Y, COL_AX_Z, COL_AX_A };
+	char s[2] = { AXIS_CH[axis], 0 };
+	gfx_disc(fb, cx, cy, r, c[axis]);
+	gfx_text_c(fb, fn, cx, cy - fn->height / 2, COL_BG1, s);
 }
 
 /* the pendant's picked axis (dead-man held, switch on X/Y/Z/4): a subtle amber row tint -
@@ -30,11 +40,20 @@ void dro_pick(fb_t *fb, int x, int y, int w, int h)
  * overrides go to 300 % but the bar stops at 200 % (the number shows the rest, in amber);
  * Rapid tops out at 100 % and is drawn half width. */
 #define BAR_MAX 200
+static int bar_lead;                 /* room in front of the names for the X / Y / Z balloons (while running) */
+/* linked: two chain links; not linked: the same, dim and struck through */
+static void link_mark(fb_t *fb, int x, int cy, bool linked)
+{
+	uint16_t c = linked ? COL_CYAN : COL_DIM2;
+	gfx_circle(fb, x + 4, cy, 4, c); gfx_circle(fb, x + 10, cy, 4, c);
+	if (!linked) gfx_line(fb, x + 1, cy + 5, x + 13, cy - 5, COL_AMBER, 1);
+}
+
 static void bar(fb_t *fb, int x, int y, int w, const char *name, int v, int max)
 {
 	char b[16];
-	gfx_text(fb, &font_14, x, y, COL_DIM, name);
-	int bx = x + 62, bw = (w - 62 - 50) * max / BAR_MAX;
+	gfx_text(fb, &font_14, x + bar_lead, y, COL_DIM, name);
+	int bx = x + 62 + bar_lead, bw = (w - 62 - 50 - bar_lead) * max / BAR_MAX;
 	gfx_fill(fb, bx, y + 7, bw, 6, RGB(0x1a, 0x30, 0x50));
 	int fw = bw * CLAMP(v, 0, max) / max;
 	gfx_hgrad(fb, bx, y + 7, fw, 6, RGB(0x2b, 0x8f, 0xe0), COL_CYAN);
@@ -49,7 +68,7 @@ static void feed_bar(fb_t *fb, int x, int y, int w)
 	bar(fb, x, y, w, "Feed", C.mo.feed_ov, 200);
 	double ap = C.mo.applied_pct;
 	if (ap < 0 || C.m != M_RUN) return;
-	int bx = x + 62, bw = w - 62 - 50;
+	int bx = x + 62 + bar_lead, bw = w - 62 - 50 - bar_lead;
 	int xs = bx + bw * CLAMP(C.mo.feed_ov, 0, 200) / 200, xa = bx + (int)(bw * CLAMP(ap, 0, 200) / 200);
 	if (xs - xa >= 1) gfx_fill(fb, xa, y + 7, xs - xa, 6, RGB(0xb0, 0x86, 0x5c));
 	gfx_fill(fb, xa, y + 4, 2, 12, RGB(0xe0, 0xa8, 0x70));       /* applied-speed marker */
@@ -103,16 +122,26 @@ void run_render(fb_t *fb)
 	else if (JOG_STEPS[U.step] > 0) snprintf(b, sizeof b, "JOG  ·  STEP %g mm  ·  HELD: SLOW START", JOG_STEPS[U.step]);   /* the step: Jog page F4 */
 	else snprintf(b, sizeof b, "JOG  ·  CONTINUOUS, SLOW START");
 	gfx_text_fit(fb, &font_12, x + 10, top + 6, w - 20, jp ? (U.rjmode ? COL_AMBER : COL_CYAN) : COL_DIM, b);
-	int pick = ui_pend_axis();
+	int pick = ui_ov_mode() ? -1 : ui_pend_axis();        /* running: the switch picks an override, below */
 	for (int a = 0; a < NAXES; a++) {
 		if (a == pick) dro_pick(fb, x + 2, top + 24 + a * 42, w - 4, 40);
 		dro_row(fb, x, top + 26 + a * 42, w, a, &font_28);
 	}
 	int y = top + 26 + 4 * 42 + 6;
-	gfx_text(fb, &font_12, x + 10, y, COL_DIM, "OVERRIDES  ·  PENDANT OFF + HOLD");
+	/* while a program runs the pendant's X / Y / Z pick these three: a balloon in front of each,
+	 * the picked one lit like a picked axis (owner 2026-12-19) */
+	bool ovm = ui_ov_mode() && SET.pendant;
+	int ovp = ui_pend_ov();
+	gfx_text(fb, &font_12, x + 10, y, COL_DIM, ovm ? "OVERRIDES  ·  HOLD + X / Y / Z, TURN" : "OVERRIDES");
+	bar_lead = ovm ? 22 : 0;
+	if (ovp >= 0) dro_pick(fb, x + 2, y + 18 + ovp * 22, w - 4, 21);
+	if (ovm) for (int k = 0; k < 3; k++) ui_balloon(fb, x + 12 + 8, y + 28 + k * 22, 8, k, &font_12);
 	feed_bar(fb, x + 12, y + 20, w - 24);
 	bar(fb, x + 12, y + 42, w - 24, "Spindle", C.mo.spin_ov, 200);
-	bar(fb, x + 12, y + 64, w - 24, "Rapid", rapid_override(C.mo.feed_ov), 100);
+	bar(fb, x + 12, y + 64, w - 24, "Rapid", motion_rapid_ov(&C.mo), 100);
+	/* the rapid follows the feed: a chain on both; set on its own: struck through on the rapid */
+	if (!C.mo.rapid_free) link_mark(fb, x + 12 + bar_lead + gfx_text_w(&font_14, "Feed") + 5, y + 29, true);
+	link_mark(fb, x + 12 + bar_lead + gfx_text_w(&font_14, "Rapid") + 5, y + 73, !C.mo.rapid_free);
 	y += 92;
 	double f = C.m == M_RUN ? C.mo.v * 60 : 0;
 	snprintf(b, sizeof b, "%.0f mm/min", f);
@@ -167,12 +196,20 @@ void run_render(fb_t *fb)
 		}
 		if (C.mo.feed_ov != 100) snprintf(b + strlen(b), sizeof b - strlen(b), " at %d %%", C.mo.feed_ov);
 		gfx_text_r(fb, &font_12, vx + vw - 10, top + 38, left ? COL_TXT : COL_DIM, b);
+		int ty = top + 54, tt = 0;
+		double tn = est_to_tool(&tt);                     /* until the next stop for another tool */
+		if (tn >= 0) {
+			int e = (int)ceil(tn);
+			snprintf(b, sizeof b, "T%d change in %d:%02d:%02d", tt, e / 3600, e / 60 % 60, e % 60);
+			gfx_text_r(fb, &font_12, vx + vw - 10, ty, left ? COL_TXT : COL_DIM, b);
+			ty += 16;
+		}
 		if (C.prog.ntc && SET.tc_mode == 0) {             /* the operator's tool changes aren't in it */
 			snprintf(b, sizeof b, "+ %d tool change%s", C.prog.ntc, C.prog.ntc > 1 ? "s" : "");
-			gfx_text_r(fb, &font_12, vx + vw - 10, top + 54, COL_DIM2, b);
+			gfx_text_r(fb, &font_12, vx + vw - 10, ty, COL_DIM2, b);
 		}
 	}
-	if (!gv) gfx_text_r(fb, &font_12, vx + vw - 10, top + 72, COL_DIM2, "A+ / Shift+F2: work offset");
+	if (!gv) gfx_text_r(fb, &font_12, vx + vw - 10, top + 88, COL_DIM2, "A+ / Shift+F2: work offset");
 	agent_card(fb, vx + vw - 330, top + vh - 24, 320);
 
 	/* program listing */

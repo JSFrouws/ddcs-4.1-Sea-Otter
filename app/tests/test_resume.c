@@ -318,6 +318,61 @@ static void test_start_lifts_clear(void)
 	load_text("job.nc", "G90 G54\nG0 X5 Y5 Z10\nG1 Z-1 F300\nG0 Z10\nG53 G0 Z-6\nT2 M6\nG0 X8 Y5 Z10\nG1 Z-1\nG0 Z10\nG53 G0 Z-6\nM30\n");
 	CHECK_NEAR(ctl_start_z(0) - WD.wcs[0].off[AX_Z], 20, 1e-6);
 	CHECK(C.prog.mhi[2] > 100);                         /* the limit check still sees the G53 move */
+
+	/* --- back from a tool change (owner 2026-12-19: the program had retracted with G53 G0 Z0
+	 * before its M6, the return went up to machine Z0 and onto the Z switch). The return goes
+	 * up to the travel height only, across at it, and never up to the program's Z --- */
+	extern char macro_dir_user[256];
+	double top = SET.ax[AX_Z].soft_max, off = WD.wcs[0].off[AX_Z];
+	char src[256];
+	snprintf(src, sizeof src, "G90 G54\nG0 X5 Y5 Z10\nG1 Z-1 F300\nG0 Z10\nG53 G0 Z%.3f\nT2 M6\nG0 X8 Y5 Z10\nG1 Z-1\nG0 Z10\nM30\n", top - 0.5);
+	SET.tc_where = 0; SET.tc_return_pct = 100; SET.tc[2] = top - 20;
+	for (int v = 0; v < 4; v++) {                           /* by hand: jogged down 40 / 110 mm; 2: no retract in the program; 3: a macro */
+		if (v == 2) load_text("job.nc", "G90 G54\nG0 X5 Y5 Z10\nG1 Z-1 F300\nT2 M6\nG1 X8\nG0 Z10\nM30\n");
+		else load_text("job.nc", src);
+		SET.tc_mode = v == 3 ? 1 : 0;
+		if (v == 3) {
+			snprintf(macro_dir_user, 8, "%s", ".");
+			FILE *mf = fopen("toolchange.nc", "w");
+			if (mf) { fprintf(mf, "G90\nG53 G0 Z%.3f\nG53 G0 X40 Y30\n", top - 5); fclose(mf); }
+		}
+		WD.loaded_tool = 1; C.armed = ARM_RUN; C.resume_line = -1;
+		CHECK(act(C_START, NULL, SRC_PANEL));
+		double zmax = -1e9, travel = off + 20;                 /* 10 mm above the program's own Z10 */
+		int t = 0;
+		if (v < 3) {
+			while (C.m == M_RUN && t < 120000) { fx_run(10); t += 10; }
+			CHECK(C.m == M_TOOL);
+			if (v == 2) CHECK_NEAR(C.mo.pos[AX_Z], top - 20, 1e-6);    /* the tool-change Z (G53) */
+			else CHECK_NEAR(C.mo.pos[AX_Z], top - 0.5, 1e-6);           /* never down: stays where the program put it */
+			arg_t jx = { .axis = AX_X, .dir = 1, .dist = 30 }, jz = { .axis = AX_Z, .dir = -1, .dist = v == 1 ? 110 : 40 };
+			CHECK(act(C_JOG, &jx, SRC_PANEL)); fx_until_idle(20000);
+			CHECK(act(C_JOG, &jz, SRC_PANEL)); fx_until_idle(20000);
+			CHECK(C.m == M_TOOL);
+			double zj = C.mo.pos[AX_Z], lim = fmax(zj, travel);
+			act(C_START, NULL, SRC_PANEL);
+			CHECK(act(C_START, NULL, SRC_PANEL) && C.m == M_RUN);
+			bool across_low = false;
+			double x0 = C.mo.pos[AX_X];
+			while (C.m == M_RUN && t < 240000) {
+				fx_run(10); t += 10;
+				zmax = fmax(zmax, C.mo.pos[AX_Z]);
+				if (fabs(C.mo.pos[AX_X] - x0) > 0.01 && fabs(C.mo.pos[AX_X] - (WD.wcs[0].off[AX_X] + 5)) > 0.01 && C.mo.pos[AX_Z] < lim - 0.01 && C.mo.line <= (v == 2 ? 3 : 5)) across_low = true;
+			}
+			printf("  tool change by hand, jogged to Z%.1f: back at Z%.1f at most (travel height %.1f, top %.1f)\n", zj, zmax, travel, top);
+			CHECK(zmax <= lim + 1e-6 && !across_low);
+		} else {
+			bool in_macro = false, ran = false;
+			while (C.m == M_RUN && t < 240000) { fx_run(10); t += 10; if (C.tc_state == TC_MACRO) ran = true; if (ran && C.mo.pos[AX_Z] <= top - 5 + 1e-6) in_macro = true; if (in_macro) zmax = fmax(zmax, C.mo.pos[AX_Z]); }
+			printf("  tool change by macro (parks at Z%.1f): the program went on at Z%.1f at most\n", top - 5, zmax);
+			CHECK(ran && in_macro && zmax <= top - 5 + 1e-6);
+			remove("toolchange.nc"); macro_dir_user[0] = 0;
+		}
+		CHECK(C.m == M_IDLE && WD.loaded_tool == 2);
+		CHECK_NEAR(C.mo.pos[AX_Z], off + 10, 1e-6);
+		CHECK_NEAR(C.mo.pos[AX_X], WD.wcs[0].off[AX_X] + 8, 1e-6);
+	}
+	SET.tc_mode = 0;
 }
 
 void test_resume(void)

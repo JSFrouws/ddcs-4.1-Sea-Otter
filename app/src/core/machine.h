@@ -27,7 +27,7 @@ typedef struct {
 	double dist;            /* jog step (mm); 0 with cont = continuous */
 	                        /* kind 1 with C_GOTOZERO: Z up to the safe height only */
 	bool cont;
-	int kind, delta;        /* override: kind 0 feed, 1 spindle; delta in % */
+	int kind, delta;        /* override: kind 0 feed, 1 spindle, 2 rapid; delta in % */
 	const char *path;       /* load */
 	const char *text; size_t len;  /* load from API upload */
 } arg_t;
@@ -141,6 +141,7 @@ const char *ctl_setter_why_not(void);                  /* NULL = probe input set
 bool ctl_setter_ref_ok(void);                          /* the tool in now is measured for the current work Z */
 void ctl_setter_start(int why);
 void ctl_toast(bool bad, const char *fmt, ...);
+uint32_t ctl_toast_ms(void);                           /* how long the message in C.msg stays up */
 void ctl_run_start_assumed(void);
 bool ctl_probe_active(void);                           /* the probe input reads touched (false: none set) */                     /* run_start = what the load assumes */
 void ctl_run_start_at(int wcs, double out[NAXES]);    /* the program's start on part wcs (machine) */
@@ -151,6 +152,9 @@ double ctl_work(int axis);                             /* work position, active 
 /* M_TOOL: where Start (confirmed) goes back to - machine coordinates: a straight line to
  * (x, y, via_z), then down to z when via_z is higher. Returns the speed in mm/min. */
 double ctl_tc_target(double t[NAXES], double *via_z);
+double ctl_tc_travel_z(int wcs);                       /* the height a tool change travels at (machine Z) */
+double ctl_tc_z(int wcs);                              /* the Z a tool change by hand goes up to (machine) */
+bool ctl_tc_cap_z(double t[NAXES], double from_z, int wcs, double *via_z);   /* the return never goes up to the program's Z */
 int ctl_prog_wcs(void);
 /* multi-part job: how many JOB parts count (0 when the program switches G54-G59 itself), and the
  * part to resume / show progress on: the active WCS when it is a JOB part, else the last one cut */

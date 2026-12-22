@@ -55,7 +55,8 @@ typedef struct {
 	bool hold, stopping;
 	bool dry;                    /* simulate: positions advance, nothing reaches the FPGA */
 	uint8_t hw_busy;             /* FPGA axes still stepping (read once per tick) */
-	int feed_ov, spin_ov;        /* % ; rapid % = min(feed %, 100) */
+	int feed_ov, spin_ov;        /* % */
+	int rapid_ov; bool rapid_free;   /* rapid %: linked = min(feed %, 100); set on its own (rapid_free) = rapid_ov. See motion_rapid_ov */
 	/* blocks (2026-11-01, docs/block-mode.md): the FPGA's queue is the clock */
 	int q_est;                   /* blocks queued in the FPGA as of this tick (read once + sent since) */
 	int feed_ahead_ms;           /* main loop: fill the queue up to this much before a long frame (one tick) */
@@ -124,6 +125,7 @@ void motion_jog_key(motion_t *m, int axis, int dir, double step);   /* a jog key
 double motion_jog_ramp(double held_s);               /* the held key's speed after held_s seconds, mm/s (0 = not yet) */
 bool motion_jogging(const motion_t *m);               /* any continuous jog held */
 void motion_nudge(motion_t *m, int axis, double mm);
+void motion_nudge_drop(motion_t *m);                 /* the dead-man released: brake, drop the rest */
 void motion_hold(motion_t *m, bool on);
 #define PROBE_QUEUE_BLOCKS 3
 bool motion_probing(const motion_t *m);               /* a probing move runs or is queued */
@@ -136,6 +138,7 @@ void motion_probe(motion_t *m, int axis, int dir, double max_travel, double seek
 void motion_set_pos(motion_t *m, int axis, double mm);
 /* where the machine will be once everything queued has run (relative jogs chain from here) */
 void motion_queued_end(const motion_t *m, double out[NAXES]);
+int motion_rapid_ov(const motion_t *m);                /* the rapid % in force: linked to the feed, or its own */
 int rapid_override(int feed_ov);                       /* the rapid-follows-feed rule */
 /* the planner's own segment geometry and corner limit (also used by the time estimate) */
 bool motion_plan_setup(struct plan *p, const gc_op_t *op, const double start[NAXES]);

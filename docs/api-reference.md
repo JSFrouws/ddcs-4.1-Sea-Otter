@@ -141,7 +141,7 @@ Everything in one snapshot. Poll it (e.g. every 0.5–1 s).
 |---|---|
 | `machine` / `work` | Position in machine coordinates / in the active work offset, mm (A in degrees) |
 | `program.line` | Current line (1-based) while running; the last line done otherwise |
-| `overrides.feed` / `spindle` | Override in %, 0–300. `rapid` = min(feed, 100). `feedApplied` = speed actually run right now as % of the programmed feed (corners, braking), −1 when not cutting |
+| `overrides.feed` / `spindle` | Override in %, 0–300. `rapid` = min(feed, 100) while it is linked to the feed, else the value set for it. `feedApplied` = speed actually run right now as % of the programmed feed (corners, braking), −1 when not cutting |
 | `coolant` | 0 off, 1 flood (M8), 2 mist (M7), bits combined; 4 = aux (M10) |
 | `limit` | The limit switch that tripped last: axis letter or `-`, and direction −1 / +1 (0 = unknown) |
 | `limits` | Every axis' switch: 0 free, +1 / −1 tripped while moving that way (that direction is blocked), 2 active with the direction unknown (e.g. active at power-up). LIMIT clears when all are 0 |
@@ -279,7 +279,7 @@ curl -X POST --data-binary @part.nc "http://192.168.1.200:8080/api/v1/program/up
 | POST | `run/rewind` | – | Forget the resume point and the work done: the next Start begins at line 1 |
 | POST | `run/stop` | – | Stop the program (409 when nothing runs; `machine/stop` always works) |
 | POST | `run/resume-from` | `{"line":846,"mode":"run"}` | Restore the modal state of that line (1-based) and continue from it: Z up, XY across, down. Same countdown / 403 rules as `run/start` |
-| POST | `overrides` | `{"feed":110,"spindle":95}` | Set feed / spindle override in %, 0–300 (any subset). Answers `{"feed":110,"rapid":100,"spindle":95}` |
+| POST | `overrides` | `{"feed":110,"spindle":95}` | Set feed / spindle override in %, 0–300 (any subset). `"rapid"` (0–100) sets the rapid on its own; it follows the feed again once set to min(feed, 100). Answers `{"feed":110,"rapid":100,"rapidLinked":true,"spindle":95}` |
 
 ## Panel
 
@@ -469,7 +469,7 @@ only be changed on the panel. Answer: `{"ok":true,"changed":2}`.
 | `macro.park_z` | Macros | Park Z (machine) | mm | number, -9999 to 9999 | yes |
 | `tool.mode` | Tool change | On M6 |  | 0 Pause: change by hand · 1 Run a tool-change macro · 2 Ignore M6 | yes |
 | `job.order` | Tool change | Several JOB parts: cut |  | 0 One tool at a time (all parts, then change) · 1 One part at a time (all tools on it) | yes |
-| `tool.where` | Tool change | Change the tool at |  | 0 Z up to safe height, stay here · 1 Tool-change position (homed) | yes |
+| `tool.where` | Tool change | Change the tool at |  | 0 Z up to the tool-change Z, stay here · 1 Tool-change position (homed) | yes |
 | `tool.return_pct` | Tool change | Return to the program at (% of rapid) | % | number, 5 to 100 | yes |
 | `macro.tc_x` | Tool change | Tool change X (machine) | mm | number, -9999 to 9999 | yes |
 | `macro.tc_y` | Tool change | Tool change Y (machine) | mm | number, -9999 to 9999 | yes |

@@ -669,6 +669,21 @@ void test_machine(void)
 	act(C_OVERRIDE, &ov, SRC_PANEL);
 	CHECK(C.mo.feed_ov == 50 && rapid_override(C.mo.feed_ov) == 50);
 	ov.delta = 50; act(C_OVERRIDE, &ov, SRC_PANEL);
+	{	/* the rapid set on its own: the feed no longer moves it; back at the feed's value it follows again */
+		arg_t rp = { .kind = 2, .delta = -30 };
+		act(C_OVERRIDE, &rp, SRC_PANEL);
+		CHECK(C.mo.rapid_free && motion_rapid_ov(&C.mo) == 70 && C.mo.feed_ov == 100);
+		ov.delta = -20; act(C_OVERRIDE, &ov, SRC_PANEL);
+		CHECK(C.mo.feed_ov == 80 && motion_rapid_ov(&C.mo) == 70);
+		rp.delta = 60; act(C_OVERRIDE, &rp, SRC_PANEL);          /* never above 100 */
+		CHECK(motion_rapid_ov(&C.mo) == 100 && C.mo.rapid_free);
+		rp.delta = -20; act(C_OVERRIDE, &rp, SRC_PANEL);         /* 80 = what the feed gives: linked */
+		CHECK(!C.mo.rapid_free && motion_rapid_ov(&C.mo) == 80);
+		ov.delta = -10; act(C_OVERRIDE, &ov, SRC_PANEL);
+		CHECK(motion_rapid_ov(&C.mo) == 70);
+		ov.delta = 30; act(C_OVERRIDE, &ov, SRC_PANEL);
+		CHECK(C.mo.feed_ov == 100 && motion_rapid_ov(&C.mo) == 100);
+	}
 
 	/* --- homing against the simulated switches: Z, X, Y --- */
 	CHECK(act(C_HOME, NULL, SRC_PANEL) && C.m == M_HOMING);
@@ -1146,6 +1161,58 @@ void test_machine(void)
 		CHECK(act(C_STOP, NULL, SRC_PANEL) && C.m == M_IDLE && !C.feed_wait && C.work_done >= 0);
 		fx_until_idle(5000);
 		WD.wcs[0].off[AX_Z] = zoff;
+
+		/* --- the spindle by hand at a tool change (owner 2026-12-19): the panel may switch it,
+		 * the API may not; Start gives it back to the program - on at the program's speed, or
+		 * off when the program had it off --- */
+		for (int v = 0; v < 2; v++) {
+			const char *sp = v == 0 ? "G21 G90 G54\nT1 M6\nM3 S8000\nG0 X5 Y5\nG1 Z-1 F600\nG1 X10\nG0 Z3\nT2 M6\nG0 X20 Y5\nG1 X25\nM5\nM30\n"
+			                        : "G21 G90 G54\nT1 M6\nG0 X5 Y5\nG1 X10 F600\nT2 M6\nG0 X20 Y5\nG1 X25\nM30\n";
+			arg_t l2 = { .path = "spin.nc", .text = sp, .len = strlen(sp) };
+			act(C_LOAD, &l2, SRC_PANEL);
+			WD.loaded_tool = 1; C.armed = ARM_RUN;
+			act(C_START, NULL, SRC_PANEL);
+			t = 0; while (C.m == M_RUN && t < 60000) { fx_run(10); t += 10; }
+			CHECK(C.m == M_TOOL && !C.spindle && C.run_mode == ARM_RUN);
+			CHECK(!act(C_SPINDLE, NULL, SRC_API) && !C.spindle);          /* not over the network */
+			CHECK(act(C_SPINDLE, NULL, SRC_PANEL) && C.spindle);
+			if (v == 0) CHECK(act(C_SPINDLE, NULL, SRC_PANEL) && !C.spindle);   /* and off again */
+			act(C_START, NULL, SRC_PANEL);
+			CHECK(act(C_START, NULL, SRC_PANEL) && C.m == M_RUN);
+			fx_run(100);
+			CHECK(C.spindle == (v == 0));                        /* the program's state, not the key's */
+			if (v == 0) CHECK_NEAR(C.rpm, 8000, 1e-6);
+			t = 0; while (C.m == M_RUN && t < 60000) { fx_run(10); t += 10; }
+			CHECK(C.m == M_IDLE && !C.spindle);
+		}
+		act(C_LOAD, &ld, SRC_PANEL);
+
+		/* --- the dead-man released (owner 2026-12-19): the wheel jog brakes at once on its ramp,
+		 * whatever is still queued is dropped --- */
+		{
+			double x0 = C.mo.pos[AX_X];
+			SIM.pendant_held = true; SIM.pendant_axis = AX_X; SIM.pendant_mult = 100;
+			fx_run(30);
+			for (int i = 0; i < 20; i++) { arg_t w = { .axis = AX_X, .dir = 1, .kind = 1, .dist = 3.0 }; act(C_JOG, &w, SRC_PANEL); fx_run(10); }
+			double xr = C.mo.pos[AX_X], vr = fabs(C.mo.jv[AX_X]);
+			CHECK(vr > 1e-6 && xr - x0 < 59);                    /* moving, far from the 60 mm asked */
+			SIM.pendant_held = false;
+			fx_run(20);
+			CHECK(fabs(C.mo.nudge[AX_X]) < 1e-9);                /* the rest is dropped */
+			double vmax = 0, vprev = fabs(C.mo.jv[AX_X]); bool rising = false;
+			for (int i = 0; i < 500 && !motion_idle(&C.mo); i++) {
+				fx_run(10);
+				double vn = fabs(C.mo.jv[AX_X]);
+				if (vn > vprev + 1e-9 && i > 2) rising = true;
+				if (vn > vmax) vmax = vn;
+				vprev = vn;
+			}
+			double A = SET.ax[AX_X].accel, stop = C.mo.pos[AX_X] - xr;
+			printf("  dead-man released at %.2f mm/s: stopped after %.2f mm (v*v/2a = %.2f), of %.1f mm still asked\n", vr, stop, vr * vr / (2 * A), 60 - (xr - x0));
+			CHECK(motion_idle(&C.mo) && !rising);
+			CHECK(stop > 0 && stop < 60 - (xr - x0) - 5);        /* well short of what the wheel asked */
+			SIM.pendant_axis = -1;
+		}
 
 		/* --- multi-part job per tool: G54 + G55, two tools -> T1 on both, ONE change, T2 on both --- */
 		memcpy(WD.wcs[1].off, WD.wcs[0].off, sizeof WD.wcs[1].off);

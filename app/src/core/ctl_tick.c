@@ -389,12 +389,13 @@ static void tool_change(int t)
 	tc_by_hand(t, w);
 }
 
-/* by hand: Z up to the safe height, optionally to the tool-change position, then M_TOOL */
+/* by hand: Z up to the tool-change Z (the safe height when not homed), optionally to the
+ * tool-change position, then M_TOOL */
 static void tc_by_hand(int t, int w)
 {
 	double p[NAXES];
 	memcpy(p, C.mo.pos, sizeof p);
-	p[AX_Z] = fmax(p[AX_Z], WD.wcs[w].off[AX_Z] + SET.safe_z);
+	p[AX_Z] = fmax(p[AX_Z], ctl_tc_z(w));               /* never down */
 	if (SET.tc_where == 1 && C.homed) {
 		p[AX_Z] = fmax(p[AX_Z], SET.tc[2]);
 		move_if(p, 0, true);
@@ -559,6 +560,11 @@ static void feed_tc_macro(void)
 				gc_op_t s = { .kind = OP_SPINDLE, .ival = C.gc.spindle, .value = C.gc.rpm, .line = C.mo.line };
 				motion_push(&C.mo, &s);
 			}
+			/* back to the program: from where the macro left the tool, never up to a Z the
+			 * program had retracted to (see ctl_tc_cap_z) - the program goes on from there */
+			double q[NAXES], via;
+			motion_queued_end(&C.mo, q);
+			if (C.run_mode != ARM_TRYCUT) ctl_tc_cap_z(C.gc.pos, q[AX_Z], w, &via);
 			approach(C.gc.pos, w, w);
 			C.feed_wait = false;
 			return;
@@ -745,7 +751,9 @@ static void motion_events(void)
 static void inputs(void)
 {
 	C.inputs = fpga_inputs(&C.fp);
+	bool held = C.pend.held;
 	C.pend = fpga_pendant(&C.fp);
+	if (held && !C.pend.held) motion_nudge_drop(&C.mo);   /* the dead-man released: the wheel jog brakes now */
 	if (C.m == M_ESTOP || C.m == M_OFF) {                /* motion is not ticked here: keep its view of the FPGA fresh */
 		motion_read_busy(&C.mo);
 	}

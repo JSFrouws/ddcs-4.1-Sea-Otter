@@ -18,7 +18,7 @@ static const char *const DIRS[] = { "Negative", "Positive", NULL };
 static const char *const TC_MODES[] = { "Pause: change by hand", "Run a tool-change macro", "Ignore M6", NULL };
 static const char *const JOB_ORDERS[] = { "One tool at a time (all parts, then change)", "One part at a time (all tools on it)", NULL };
 static const char *const SETTER_MODES[] = { "Off", "Measure every tool change by hand", NULL };
-static const char *const TC_WHERE[] ={ "Z up to safe height, stay here", "Tool-change position (homed)", NULL };
+static const char *const TC_WHERE[] ={ "Z up to the tool-change Z, stay here", "Tool-change position (homed)", NULL };
 static const char *const IN_PORTS[] = { "-", "IN01", "IN02", "IN03", "IN04", "IN05", "IN06", "IN07", "IN08", "IN09",
 	"IN10", "IN11", "IN12", "IN13", "IN14", "IN15", "IN16", "IN17", "IN18", NULL };
 static const char *const OUT_PORTS[] = { "-", "OUT1", "OUT2", "OUT3", NULL };
@@ -184,7 +184,7 @@ void settings_defaults(settings_t *s)
 	s->lookahead = 64; s->junction_dev = 0.02;
 	s->path_tol = 0.04;                                      /* owner 2026-11-28: smooth CAM polylines within 0.04 mm */
 	s->park[0] = 380; s->park[1] = 180; s->park[2] = -5;      /* back corner, Z up (inside the soft limits) */
-	s->tc[0] = 200; s->tc[1] = 20; s->tc[2] = -5;            /* front middle, Z up */
+	s->tc[0] = 200; s->tc[1] = 20; s->tc[2] = -20;           /* front middle; Z: G53 Z-20 (owner 2026-12-19) */
 	s->warm_rpm = 8000; s->warm_s = 120;
 	/* G41/G42: refuse until the operator chooses (test manager 2026-11-07): many CAM posts write
 	 * G41/G42 + D on a path that is already offset, and compensating by the full table radius

@@ -24,6 +24,10 @@
 #include "gcode.h"
 
 #define EST_NLV 2                   /* override levels: 100, 200 % */
+/* columns of program_t.est_cum per line: the time at each level, then the part of it spent
+ * in rapids (at 100 %), so the feed and the rapid override each scale their own part */
+#define EST_COLS (EST_NLV + 1)
+#define EST_RAPID EST_NLV
 /* Measured against the real planner + executor on the simulated machine (tests/test_estimate.c):
  * the model alone comes out 1-4 % short (each start / stop loses a few ms to the 10 ms slices
  * and the S-curve's ends; worst: drilling cycles, 3.6 %). 5 % + 1 s covers that. */
@@ -52,6 +56,10 @@ double est_span(const program_t *p, int a, int b, int ov);
  * otherwise the whole run. -1 = not known (no program, feed override 0 %), -2 = still being
  * worked out. */
 double est_now(bool *left);
+/* seconds until the program next stops for another tool (an M6 for a tool that is not in),
+ * from the running line, or from where Start begins; -1 = none ahead, not known yet, or a
+ * multi-part job (its parts take turns per tool). *tool: which tool */
+double est_to_tool(int *tool);
 /* The start correction (the way from where the machine stands to the program's start) is
  * normally worked out in the background once the machine has stood still for a second;
  * this computes it now, in one go (tests, and anything that must not wait). */

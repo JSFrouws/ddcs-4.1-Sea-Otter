@@ -50,6 +50,7 @@ static int both(const char *what)
 
 void test_view(void)
 {
+	ui_view_still = 1;                                   /* the slices as while moving; the idle factor has its own check */
 	SUITE("toolpath view: built in slices");
 	fx_reset();
 	SET.spindle_delay = 0;
@@ -90,6 +91,32 @@ void test_view(void)
 		int s1 = ui_view_slices;
 		ui_render(&fb); ui_render(&fb);
 		CHECK(ui_view_slices == s1 && ui_view_builds == b0 + 1);       /* and nothing is drawn again */
+	}
+
+	/* nothing moves: a frame draws 8 x as much, so a big program is back much sooner */
+	{
+		ui_view_still = 8;
+		ui_view_invalidate();
+		int n = settle();
+		printf("  idle: %d vertices in %d frames (%d while moving)\n", npv, n, need);
+		CHECK(n <= (need + 7) / 8 + 1 && n >= 1);
+		ui_view_still = 1;
+	}
+	/* the time to the next stop for another tool */
+	{
+		extern void est_compute(program_t *p);
+		extern double est_to_tool(int *tool);
+		extern double est_now(bool *left);
+		est_compute(&C.prog);
+		int lt = WD.loaded_tool, tool = 0; bool left;
+		WD.loaded_tool = 1;                                            /* T1 is in: its M6 is no stop, T2's is */
+		double t = est_to_tool(&tool), all = est_now(&left);
+		printf("  next tool change: T%d in %.1f s of %.1f s\n", tool, t, all);
+		CHECK(tool == 2 && t > all * 0.3 && t < all * 0.7);
+		WD.loaded_tool = 2;                                            /* T2 is in: the first stop is for T1, at once */
+		t = est_to_tool(&tool);
+		CHECK(tool == 1 && t >= 0 && t < 5);
+		WD.loaded_tool = lt;
 	}
 
 	/* time on this PC, for scaling to the unit: a frame with one slice, and the whole path in one go */
